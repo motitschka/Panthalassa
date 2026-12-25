@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use super::details::last_played_label;
 use super::flat::{self, Flat};
+use super::pixel_shark::PixelShark;
 use crate::artwork::{Art, Picture};
 use crate::ctx::Ctx;
 use crate::library::db::{GameRow, Shelf};
@@ -76,6 +77,7 @@ struct State {
     lcd_picture: Option<(String, Picture)>,
     /// Where everything lies in the Minimal design.
     flat: Flat,
+    pixel_shark: PixelShark,
     /// Whether a panel lies over the right of the picture.
     covered: bool,
     look: Option<Palette>,
@@ -188,8 +190,12 @@ impl Behind {
         if ctx.plain {
             if opens || is_new {
                 state.flat = Flat::default();
+                state.pixel_shark = PixelShark::default();
             }
-            state.flat.lay(&mut frame, &scene.subject(), !ctx.animate, dt);
+            let subject = scene.subject();
+            state.flat.lay(&mut frame, &subject, !ctx.animate, dt);
+            let asleep = page == Page::Paused;
+            state.pixel_shark.step(&subject, asleep, !ctx.animate, dt);
         }
         Moment {
             frame,
@@ -361,6 +367,13 @@ impl Behind {
         if let Some((_, picture)) = flat {
             gfx.draw_builtin_picture(picture, r);
         }
+    }
+
+    /// Draws the 16-bit shark of the Minimal design.
+    fn draw_pixel_shark(&self, gfx: &mut Gfx<'_>) {
+        let state = self.0.borrow();
+        let look = state.look.unwrap_or(Palette::at(0.0));
+        state.pixel_shark.draw(gfx, look, state.covered);
     }
 
     /// Whether the shark is beside a list or a grid.
@@ -589,6 +602,7 @@ pub fn draw_scene<'a>(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, face: impl Fn
             }
         }
     }
+    ctx.behind.draw_pixel_shark(gfx);
 }
 
 /// Draws the `system`-th System's tile over `r`, pale if it has no Games.

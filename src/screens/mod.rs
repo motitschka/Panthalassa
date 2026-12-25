@@ -16,6 +16,7 @@ pub mod message;
 mod no_config;
 pub mod options;
 pub mod pause;
+mod pixel_shark;
 pub mod playing;
 mod search;
 mod settings;

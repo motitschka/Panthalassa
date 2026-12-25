@@ -167,9 +167,11 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 - **FR-UI-12** Settings → Display → Motion can be set to Reduced. Then nothing fades, slides or jumps, the
   opening doesn't play, and starting and pausing a Game show still pictures. No animation ever makes the
   player wait before the next press counts.
-- **FR-UI-13** Settings → Display → Design can be set to Minimal. Then there is no scene and no opening:
-  covers and Systems lie flat on a plain background, by day or in the evening, and glide to their places.
-  Every page has the same content and controls as in the full design, and the choice is kept.
+- **FR-UI-13** Settings → Display → Design is Minimal or Full. Minimal has no scene and no opening: covers and
+  Systems lie flat on a plain background, by day or in the evening, and glide to their places. The shark stands
+  beside what is chosen as a 16-bit sprite: it runs, hops, leaps and flies as the player goes on, and sleeps
+  while a Game is paused. Every page has the same content and controls in both designs, and the choice is kept.
+  A new installation has Minimal, from First-run Setup on; a library from before that was so keeps Full.
 
 ### Settings
 

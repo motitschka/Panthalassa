@@ -91,7 +91,10 @@ pub fn run(options: Options) -> Result<(), String> {
             open_library(&mut ctx, config)?;
             true
         }
-        _ => false,
+        _ => {
+            ctx.minimal = design_without_a_library(&ctx.data_dir);
+            false
+        }
     };
     match options.screenshot {
         Some(shot) => {
@@ -131,6 +134,13 @@ pub fn run(options: Options) -> Result<(), String> {
             interactive(nav, ctx, watcher, launcher, fullscreen)
         }
     }
+}
+
+/// Whether First-run Setup has the Minimal design: as a new library will (FR-UI-13), or as one that is
+/// still there without its Config.
+fn design_without_a_library(data_dir: &Path) -> bool {
+    let is_new = !data_dir.join("library.db").exists();
+    is_new || Library::open_in(data_dir).is_ok_and(|library| library.minimal().unwrap_or(false))
 }
 
 /// What starting with a Config does in both modes, at launch or when First-run Setup finishes

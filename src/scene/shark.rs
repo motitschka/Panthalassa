@@ -6,6 +6,9 @@
 //! [`REACH`]: when the handheld is further away, the hand lets go. On the way between Home and Systems
 //! it lets go of the handheld, turns a somersault and catches it again.
 
+#[cfg(test)]
+mod sheet;
+
 use super::DrawList;
 use super::math::*;
 use super::models::{Part, pocket};

@@ -473,8 +473,15 @@ impl Library {
     }
 
     fn init(mut conn: Connection) -> Result<Library, DbError> {
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         migrate(&mut conn)?;
-        Ok(Library { conn })
+        let library = Library { conn };
+        if version == 0 {
+            // A new installation starts with the Minimal design (FR-UI-13); one from before keeps
+            // the full one it had.
+            library.set_minimal(true)?;
+        }
+        Ok(library)
     }
 
     /// Reconciles one System's Games with a fresh scan of its folder; `found` must all belong to
@@ -891,7 +898,8 @@ impl Library {
         self.set_setting("daylight", daylight.id())
     }
 
-    /// Whether the player chose the Minimal design (FR-UI-13); the full one until changed.
+    /// Whether the menus have the Minimal design (FR-UI-13). A library made before it was the
+    /// default says nothing about it until changed, and has the full one.
     pub fn minimal(&self) -> Result<bool, DbError> {
         Ok(self.setting("minimal")?.as_deref() == Some("1"))
     }
@@ -1817,12 +1825,32 @@ mod tests {
     }
 
     #[test]
-    fn the_design_is_the_full_one_until_changed_and_round_trips() {
-        let lib = Library::open_in_memory().unwrap();
-        assert!(!lib.minimal().unwrap());
-        for minimal in [true, false] {
-            lib.set_minimal(minimal).unwrap();
-            assert_eq!(lib.minimal().unwrap(), minimal);
+    fn a_new_library_has_the_minimal_design_until_changed_and_keeps_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        assert!(Library::open(&path).unwrap().minimal().unwrap());
+        for minimal in [false, true, false] {
+            Library::open(&path).unwrap().set_minimal(minimal).unwrap();
+            assert_eq!(Library::open(&path).unwrap().minimal().unwrap(), minimal);
+        }
+    }
+
+    /// A library from before Minimal was the default, whose player never chose a design, looks as it did.
+    #[test]
+    fn an_older_library_keeps_the_full_design() {
+        let dir = tempfile::tempdir().unwrap();
+        for tables in [1, MIGRATIONS.len()] {
+            let path = dir.path().join(format!("{tables}.db"));
+            {
+                let conn = Connection::open(&path).unwrap();
+                for sql in &MIGRATIONS[..tables] {
+                    conn.execute_batch(sql).unwrap();
+                }
+                conn.pragma_update(None, "user_version", tables as i64).unwrap();
+            }
+            for _ in 0..2 {
+                assert!(!Library::open(&path).unwrap().minimal().unwrap(), "{tables}");
+            }
         }
     }
 

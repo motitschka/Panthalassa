@@ -202,7 +202,13 @@ impl Carousel {
     fn draw_head(&self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
         let system = self.system();
         let left = bay::MARGIN;
-        let style = names(100, look.ink);
+        let mut style = names(100, look.ink);
+        if ctx.plain {
+            // The Minimal design's shark is next to the name.
+            const ROOM: f32 = 700.0;
+            let wide = gfx.measure(system.name, style).max(1.0);
+            style = names((100.0 * (ROOM / wide).min(1.0)) as u16, look.ink);
+        }
         let base = gfx.baseline(NAME.0, NAME.1, style);
         gfx.text(left, base, system.name, style, Align::Left);
         let style = words(34, Weight::SemiBold, look.ink);

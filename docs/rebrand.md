@@ -143,8 +143,14 @@ start the jump over while the camera cut across the ring. Now a second step befo
 the ring with the camera beside him, and he lands on the System the player stops at (`Flight` in `src/scene/mod.rs`).
 
 **There is a Minimal design** (asked for by the owner on 2026-12-24): Settings → Display → Design (FR-UI-13). It has no
-shark, no islands and no opening, only flat covers and Systems on a plain background (`src/screens/flat.rs`). The menus
+islands and no opening, only flat covers and Systems on a plain background (`src/screens/flat.rs`). The menus
 look the same where OpenGL is missing.
+
+**The Minimal design has a 16-bit shark and is the default** for new installations (asked for by the owner on
+2026-12-25). His pictures are the 3D shark's own model in a few fat pixels: `src/scene/shark/sheet.rs` draws
+`assets/sprites/shark.png`, and a test compares the two, so a change of the model needs
+`WRITE_SPRITES=1 cargo test the_sprites_are_the_sharks`. What he does on each page is in
+`src/screens/pixel_shark.rs`. An older library that says nothing about the design keeps the full one.
 
 ## R7: finishing
 

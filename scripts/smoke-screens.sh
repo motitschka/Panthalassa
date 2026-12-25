@@ -34,6 +34,12 @@ printf 'games_root = "%s/grid"\n' "$root" > "$root/grid.toml"
 (cd "$repo" && cargo build -q)
 bin=$repo/target/debug/panthalassa
 
+# A new library has the Minimal design; these shots have the full one unless they say so.
+full() { python3 -c 'import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db: db.execute("UPDATE settings SET value = 0 WHERE key = \"minimal\"")' "$1"; }
+"$bin" --screenshot "$root/new.bmp" --config "$root/empty.toml" --data-dir "$root/full" > /dev/null
+full "$root/full/library.db"
+
 # shot <name> <config> <actions> [extra args...]
 shot() {
     local name=$1 cfg=$2 actions=$3
@@ -42,7 +48,11 @@ shot() {
     mkdir -p "$data"
     ln -s "$testdata/data/cores" "$data/cores"
     ln -s "$testdata/data/system" "$data/system"
-    [ -z "${library:-}" ] || cp -r "$library/." "$data"
+    if [ -n "${library:-}" ]; then
+        cp -r "$library/." "$data"
+    elif [ -z "${new:-}" ]; then
+        cp "$root/full/library.db" "$data"
+    fi
     if "$bin" --screenshot "$out/$name.bmp" --config "$cfg" --data-dir "$data" --actions "$actions" "$@" \
         >"$out/$name.log" 2>&1; then
         magick "$out/$name.bmp" -resize 50% "$out/$name.png" && rm "$out/$name.bmp"
@@ -60,6 +70,7 @@ shot m1-see-all "$root/cfg.toml" "left,confirm"
 shot r4-home-see-all "$root/cfg.toml" "left"
 shot r4-home-16x10 "$root/cfg.toml" "down,right" --size 1920x1200
 "$repo/scripts/sample-library.py" "$root/sample" "$bin" > /dev/null
+full "$root/sample/data/library.db"
 library=$root/sample/data shot r4-home-covers "$root/sample/config.toml" "right,right" --artwork
 shot m1-carousel "$root/cfg.toml" "nexttab,right,right"
 shot m1-console-page "$root/cfg.toml" "nexttab,right,right,sort,sort,down,confirm"
@@ -196,6 +207,12 @@ shot minimal-system-missing "$root/cfg.toml" \
     "$minimal,back,back,nexttab,left,left,left,left,left,left,left,left,left,confirm" --missing-emulators wiiu
 shot minimal-search "$root/cfg.toml" "$minimal,back,back,search"
 shot minimal-pause "$root/cfg.toml" "$minimal,back,back,nexttab,right,right,confirm,confirm,confirm,wait:120,back"
+# A new installation has it from First-run Setup on
+new=1 shot minimal-new-setup "$root/missing.toml" ""
+new=1 shot minimal-new-home "$root/cfg.toml" ""
+new=1 shot minimal-new-empty "$root/empty.toml" ""
+library=$root/sample/data shot minimal-systems-evening "$root/sample/config.toml" \
+    "$minimal$(printf ',down%.0s' {1..5}),right,right,back,back,nexttab,right,right,right"
 shot minimal-starting "$root/cfg.toml" "$minimal,back,back,confirm,confirm" --screen starting
 
 # The opening, held still once the name and the credit are there

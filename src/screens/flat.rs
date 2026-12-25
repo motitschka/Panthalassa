@@ -1,6 +1,7 @@
 //! The Minimal design (Settings → Display), which the menus also have without OpenGL: covers and
 //! Systems lie flat on a plain background, and glide to where they belong. It shows what the
-//! [`Scene`](crate::scene::Scene) is about, without the shark and its world.
+//! [`Scene`](crate::scene::Scene) is about, without its world. The shark beside them is
+//! [`super::pixel_shark`].
 
 use super::behind::middle_dy;
 use crate::scene::math::{follow, mul, scale, shift, stretch};
@@ -18,12 +19,12 @@ const GAP: f32 = 30.0;
 pub const AFTER: f32 = CHOSEN.x + CHOSEN.w + 50.0;
 const BEFORE: f32 = CHOSEN.x - 50.0;
 /// A Game by itself, left of what its page says.
-const ALONE: Rect = Rect::new(278.0, 160.0, 493.0, 740.0);
-/// What is chosen in a list or a grid, right of it.
-const DESK: Rect = Rect::new(1347.0, 150.0, 427.0, 640.0);
+const ALONE: Rect = Rect::new(150.0, 160.0, 493.0, 740.0);
+/// What is chosen in a list or a grid, right of it and of the shark.
+const DESK: Rect = Rect::new(1560.0, 300.0, 300.0, 450.0);
 /// How far apart the Systems' tiles are, the chosen one's middle and size, and the others' size.
 const TILES: f32 = 270.0;
-const TILE_Y: f32 = 600.0;
+const TILE_Y: f32 = 680.0;
 const TILE: (f32, f32) = (360.0, 216.0);
 /// How fast things glide to their places.
 const SPEED: f32 = 15.0;
@@ -36,6 +37,19 @@ pub struct Flat {
     covers: Vec<(u64, Rect)>,
     /// The System in the middle, which is between two of them on the way.
     ring: Option<f32>,
+}
+
+/// Where the shark stands on the 1080 design, next to what `subject` is.
+pub fn stand(subject: &Subject) -> (f32, f32) {
+    match subject {
+        // On the chosen one's tile.
+        Subject::Systems(_) => (W / 2.0, TILE_Y - TILE.0 / 2.0),
+        // At the right of the box, a little in front of it.
+        Subject::Row { .. } => (1725.0, CHOSEN.y + CHOSEN.h + 16.0),
+        // Between the Game and what its page says.
+        Subject::Cover { at_desk: false, .. } => (858.0, ALONE.y + ALONE.h),
+        Subject::Cover { at_desk: true, .. } => (1392.0, DESK.y + DESK.h),
+    }
 }
 
 /// Which row of covers it is.

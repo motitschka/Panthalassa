@@ -42,7 +42,7 @@ impl Section for Display {
         let look = if ctx.minimal { "Minimal" } else { "Full" };
         let design = Row::new("Design")
             .choice(look)
-            .sub("Minimal is plain, without the shark and the islands")
+            .sub("Minimal is flat, with the shark in 16 bits")
             .lcd(Lcd::icon(Icon::Fin, format!("{look} design"), ""));
         let mode = Row::new("Startup window mode")
             .choice(ctx.window_mode.label())

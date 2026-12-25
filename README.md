@@ -27,7 +27,9 @@
 Panthalassa plays fourteen Systems itself, from NES to PS2, Wii and Switch, through libretro Cores inside
 its own window. Wii U, PS3 and PS4 are handed to their Standalone Emulators. Drop your games into
 one folder and browse them all with a controller or with mouse and keyboard. A small red shark on an
-island in a prehistoric sea shows you around: whatever you choose is on the screen of his handheld.
+island in a prehistoric sea shows you around: whatever you choose is on the screen of his handheld. A new
+installation starts with the Minimal design, where he is a 16-bit shark on a plain background, and the full one is
+a setting away.
 
 <p align="center">
   <img src="docs/pictures/home.webp" width="49%" alt="Home by day: the shark holds up his handheld with the chosen Game's cover on it">
@@ -37,7 +39,7 @@ island in a prehistoric sea shows you around: whatever you choose is on the scre
   <img src="docs/pictures/details.webp" width="49%" alt="The Details Page: the shark sits beside his handheld, with Play, Options and the Game's facts">
   <img src="docs/pictures/grid.webp" width="49%" alt="All Games as a grid of covers, with the chosen one on the shark's handheld">
   <br>
-  <img src="docs/pictures/minimal.webp" width="49%" alt="Home in the Minimal design: flat covers on a plain background, without the shark">
+  <img src="docs/pictures/minimal.webp" width="49%" alt="Home in the Minimal design: flat covers on a plain background, and the shark in 16 bits beside them">
 </p>
 
 <sub>Pictures of the app itself. The Games in them are made up.</sub>
@@ -79,8 +81,9 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
   release or Oldest release.
 - **Day and evening:** the island is sunny by day and dark from 19:00 to 7:00, or always the one you like
   better. With Reduced motion, nothing moves.
-- **Minimal design:** Settings → Display → Design turns the shark and the islands off, for flat covers on a plain
-  background. It is also easier on a weak graphics chip.
+- **Two designs:** Minimal has flat covers on a plain background, with a 16-bit version of the shark, and is easier on
+  a weak graphics chip. Full has the islands in 3D and an opening. New installations start with Minimal; Settings →
+  Display → Design changes it.
 - **Fourteen Systems play inside Panthalassa,** from NES to PS2, Wii and Switch. Each Core downloads
   automatically the first time you play that System. You get a Pause Menu, three Save State slots with
   screenshots, a Resume State written on quit, and In-game Saves that are always kept. Up to four
@@ -459,7 +462,7 @@ eight sections, down the left:
 - **Home:** the four Shelves in the order Home shows them; A switches one on or off, left and right move
   it.
 - **Display:** Startup window mode (Remember last, Always fullscreen or Always windowed), which applies
-  the next time Panthalassa starts; Design (Full, or Minimal without the shark and the islands); Motion (Full, or Reduced without fades, slides and gliding); Games per
+  the next time Panthalassa starts; Design (Minimal, with the shark in 16 bits on a plain background, or Full, with the islands); Motion (Full, or Reduced without fades, slides and gliding); Games per
   row (5 to 8) on Console Pages, "See all" and Search; Show Playtime beside the chosen Game in a grid (On or
   Off); Day and evening (follow the clock, always day or always evening); and under Screens, a DS layout and a 3DS layout: Large and small (the
   default: the large screen fills the height, the small one the width left over, three to six times

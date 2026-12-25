@@ -193,4 +193,6 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] Holding a direction on the Carousel: the shark flies along without jerking, and lands on the System you
       stop at.
 - [ ] Settings → Display → Design set to Minimal: Home, the Carousel, a Console Page, Search and a paused Game
-      show no shark and no island, everything works, and it is still Minimal after a restart.
+      show the 16-bit shark and no island, everything works, and it is still Minimal after a restart.
+- [ ] The 16-bit shark runs, hops, leaps and flies without jerking, and his pixels are sharp and even in a window
+      and in fullscreen.

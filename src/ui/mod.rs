@@ -16,6 +16,7 @@ pub mod input;
 pub mod lcd;
 pub mod nav;
 pub mod scroll;
+pub mod sprite;
 pub mod text;
 pub mod text_entry;
 pub mod theme;

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **The shark is in the Minimal design too,** as he would have looked in a 16-bit game. He stands beside what you
+  have chosen, runs along a row of covers, hops when you change the Shelf, leaps from System to System, flies
+  when they go by fast, and sleeps while a Game is paused.
+
+### Changed
+- **New installations start with the Minimal design.** Settings → Display → Design turns on the full one with the
+  islands and the opening. If you already use Panthalassa, nothing changes.
+
 ## 0.4.0-beta.1 (2026-12-24)
 
 A new name and a completely new look.

@@ -11,6 +11,7 @@ use crate::ui::bay::{self, Palette, STEP, names, words};
 use crate::ui::cover::ellipsize;
 use crate::ui::gfx::{Align, Gfx, Layer, Pixels};
 use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::sprite::{Act, Sprite};
 use crate::ui::text::Weight;
 use crate::ui::theme::Colour;
 use crate::ui::{Rect, W};
@@ -170,7 +171,14 @@ impl Starting {
         }
         if self.plain {
             gfx.fill_window(bay::ground(look));
-            return self.draw_name(gfx, look);
+            let panel = self.draw_name(gfx, look);
+            // It waves from the top of the panel.
+            return gfx.draw_sprite(Sprite {
+                act: Act::Wave,
+                frame: 0,
+                at: (W / 2.0, panel.y),
+                flipped: false,
+            });
         }
         let (w, h) = gfx.window_size();
         let light = self.colour.mix(bay::WHITE, 0.35);
@@ -184,10 +192,13 @@ impl Starting {
             opacity,
             ..Layer::NONE
         };
-        gfx.with_layer(layer, |gfx| self.draw_name(gfx, look));
+        gfx.with_layer(layer, |gfx| {
+            self.draw_name(gfx, look);
+        });
     }
 
-    fn draw_name(&self, gfx: &mut Gfx<'_>, look: Palette) {
+    /// Draws the panel with the Game's name; returns where it is.
+    fn draw_name(&self, gfx: &mut Gfx<'_>, look: Palette) -> Rect {
         const WIDEST: f32 = 1500.0;
         const PAD: f32 = 96.0;
         const LEAD_H: f32 = 60.0;
@@ -206,6 +217,7 @@ impl Starting {
         gfx.text(W / 2.0, base, "Starting", lead, Align::Centre);
         let base = gfx.baseline(r.y + EDGE + LEAD_H, TITLE_H, title);
         gfx.text(W / 2.0, base, &text, title, Align::Centre);
+        r
     }
 }
 

@@ -33,7 +33,9 @@ shaders are GLSL text, the only language OpenGL takes. That isn't C or C++, so A
   the menus have the Minimal design, which the player can also choose (Settings → Display → Design).
 - The Minimal design draws no scene. `src/screens/flat.rs` lays the same covers and Systems out flat, in a
   `Frame` with a camera that looks straight at them, so clicks, pausing and everything else that asks a
-  `Frame` where something is works the same in both designs.
+  `Frame` where something is works the same in both designs. Its shark is a sheet of sprites drawn from the
+  scene's model ahead of time (`src/scene/shark/sheet.rs`), so it needs no OpenGL. It is the default for new
+  installations.
 - Drawing the scene took 0.4 ms at 1920×1080 and 1.1 ms at 3840×2160 on the owner's computer. Weaker
   graphics chips haven't been measured; R6 does that.
 - Reduced motion draws the same scene as still pictures.

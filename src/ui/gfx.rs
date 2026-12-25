@@ -13,6 +13,7 @@ use sdl3::sys::render::SDL_RendererLogicalPresentation;
 use sdl3::video::{WindowContext, WindowFlags};
 
 use super::Rect;
+use super::sprite::{Act, CELL, FEET, PIXEL, SHEET, Sprite};
 use super::text::{Family, Fonts, Weight};
 use super::theme::Colour;
 use crate::artwork::Picture;
@@ -299,6 +300,8 @@ pub struct Gfx<'tc> {
     game: Option<GameTexture<'tc>>,
     /// Images screens set by key, such as Save State screenshots.
     images: HashMap<&'static str, Texture<'tc>>,
+    /// The 16-bit shark's sheet once it is drawn, or `None` in it where making it failed.
+    sprites: Option<Option<Texture<'tc>>>,
     /// Artwork textures, or `None` where making one failed, so it isn't retried every frame.
     pictures: PictureCache<Option<Texture<'tc>>>,
     /// The renderer's logical height, as last set: `app::canvas` starts it at 1080.
@@ -548,6 +551,21 @@ fn set_pixel_art_scaling(texture: &Texture<'_>) {
     }
 }
 
+/// The 16-bit shark's pictures.
+fn sprite_sheet<'tc>(creator: &'tc TextureCreator<WindowContext>) -> Result<Texture<'tc>, String> {
+    let sheet = image::load_from_memory(SHEET).map_err(|e| e.to_string())?;
+    let sheet = sheet.into_rgba8();
+    let (w, h) = sheet.dimensions();
+    let texture = creator.create_texture_static(PixelFormat::RGBA32, w, h);
+    let mut texture = texture.map_err(|e| e.to_string())?;
+    texture
+        .update(None, &sheet, w as usize * 4)
+        .map_err(|e| e.to_string())?;
+    texture.set_blend_mode(BlendMode::Blend);
+    set_pixel_art_scaling(&texture);
+    Ok(texture)
+}
+
 fn set_linear_scaling(texture: &Texture<'_>) {
     use sdl3::sys::render::SDL_SetTextureScaleMode;
     use sdl3::sys::surface::SDL_SCALEMODE_LINEAR;
@@ -599,6 +617,7 @@ impl<'tc> Gfx<'tc> {
             widths: FrameCache::new(),
             game: None,
             images: HashMap::new(),
+            sprites: None,
             pictures: PictureCache::new(),
             logical_h: super::H as u32,
             fullscreen: FullscreenRequest::default(),
@@ -931,6 +950,33 @@ impl<'tc> Gfx<'tc> {
         let _ = self.canvas.copy(texture, None, layer.rect(r));
         texture.set_alpha_mod(255);
         true
+    }
+
+    /// Draws a picture of the 16-bit shark.
+    pub fn draw_sprite(&mut self, sprite: Sprite) {
+        let creator = self.creator;
+        let sheet = self.sprites.get_or_insert_with(|| {
+            sprite_sheet(creator)
+                .inspect_err(|e| eprintln!("panthalassa: can't draw the shark: {e}"))
+                .ok()
+        });
+        let Some(sheet) = sheet else { return };
+        let size = CELL as f32;
+        let row = Act::ALL.iter().position(|&act| act == sprite.act).unwrap_or(0);
+        let from = FRect::new(sprite.frame as f32 * size, row as f32 * size, size, size);
+        let (x, y) = sprite.at;
+        // Its feet are in the middle, so they stay where they are when it turns round.
+        let to = Rect::new(
+            (x - FEET.0 as f32 * PIXEL).round(),
+            (y - FEET.1 as f32 * PIXEL).round(),
+            size * PIXEL,
+            size * PIXEL,
+        );
+        sheet.set_alpha_mod(self.layer.alpha(255));
+        let to = self.layer.rect(to);
+        let _ = self
+            .canvas
+            .copy_ex(sheet, Some(from), Some(to), 0.0, None, sprite.flipped, false);
     }
 
     /// Draws Artwork filling `r` with corners of `radius`: scaled to cover `r` and cropped to it,
