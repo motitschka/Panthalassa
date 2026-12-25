@@ -461,7 +461,7 @@ impl DetailsPage {
         } else {
             (look.ink, ink)
         };
-        bay::panel(gfx, r, STEP, line, fill);
+        bay::focus_panel(gfx, r, STEP, line, fill, e);
         let style = names(if e > 0.5 { 38 } else { 36 }, ink);
         let base = gfx.baseline(r.y, r.h, style);
         gfx.text(r.x + r.w / 2.0, base, label, style, Align::Centre);

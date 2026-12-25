@@ -392,6 +392,20 @@ impl Behind {
         self.0.borrow_mut().covered = covered;
     }
 
+    /// It doesn't go on to the left (-1) or right (1): the covers and the shark jolt.
+    pub fn bump(&self, by: i32) {
+        self.with(|scene| scene.bump(by));
+        let mut state = self.0.borrow_mut();
+        state.flat.bump(by);
+        state.pixel_shark.stumble(by);
+    }
+
+    /// Nor does it up or down: the shark stumbles.
+    pub fn stumble(&self) {
+        self.with(Scene::stumble);
+        self.0.borrow_mut().pixel_shark.stumble(0);
+    }
+
     /// Where the shark is, for a page that it goes on to from here.
     pub fn seat(&self) -> Option<Seat> {
         self.0.borrow().scene.as_ref().map(Scene::seat)
@@ -614,7 +628,7 @@ fn draw_tile(gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette, system: usize, r: Rect
     let (fill, ink) = if is_empty {
         (bay::ground(look).mix(colour, PALE), look.ink)
     } else {
-        (colour, bay::WHITE)
+        (colour, bay::letters_on(colour))
     };
     gfx.fill_round_rect(r, 16.0, fill);
     let wide = gfx.measure(system.short, names(100, ink)).max(1.0);
@@ -964,6 +978,32 @@ mod tests {
         assert_eq!((there.opacity, there.dy), (1.0, 0.0));
         ctx.animate = false;
         assert_eq!(words(&ctx, Page::Console).opacity, 1.0);
+    }
+
+    /// In the Minimal design the covers and the 16-bit shark show that a row doesn't go on.
+    #[test]
+    fn the_minimal_design_shows_the_end_of_a_row() {
+        use crate::ui::sprite::Act;
+        let mut ctx = Ctx::empty();
+        (ctx.minimal, ctx.plain, ctx.animate) = (true, true, true);
+        let behind = Behind::default();
+        let step = || {
+            let make = || Scene::new(vec![vec![1, 2]], false, false);
+            let show = |s: &mut Scene| s.show(&[vec![1, 2]], 0, &[1]);
+            let frame = behind.step(&ctx, Page::Home, make, show).frame;
+            let x = place(&frame, frame.cards.last().unwrap()).x;
+            (x, behind.0.borrow().pixel_shark.sprite().act)
+        };
+        let (x, act) = step();
+        assert_eq!(act, Act::Stand);
+        behind.bump(1);
+        let (bumped, act) = step();
+        assert!(bumped < x - 10.0, "{bumped} from {x}");
+        assert_eq!(act, Act::Crouch);
+        behind.0.borrow_mut().pixel_shark = PixelShark::default();
+        assert_eq!(step().1, Act::Stand);
+        behind.stumble();
+        assert_eq!(step().1, Act::Crouch);
     }
 
     #[test]

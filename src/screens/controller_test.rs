@@ -237,6 +237,8 @@ impl Screen for ControllerTest {
             let place = (desk::LEFT, y);
             let shown = shown(ctx);
             let text = match shown {
+                // The Minimal design has a card in the handheld's place.
+                Some(_) if ctx.plain => "Press the buttons on your controller. The card shows what arrives.",
                 Some(_) => "Press the buttons on your controller. The handheld shows what arrives.",
                 None => "Connect a controller to test it.",
             };

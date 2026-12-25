@@ -362,14 +362,15 @@ impl TextEntry {
                     KEY_H,
                 );
                 start += halves;
-                self.draw_key(gfx, rect, key, desk::look_of(look, self.focus == (r, i)));
+                let on = desk::plate(gfx, rect, look, self.focus == (r, i));
+                self.draw_key(gfx, rect, key, on);
                 self.key_hits.push((rect, (r, i)));
             }
         }
     }
 
+    /// Draws what is on `key`.
     fn draw_key(&self, gfx: &mut Gfx<'_>, r: Rect, key: Key, look: Palette) {
-        bay::panel(gfx, r, STEP, look.ink, look.paper);
         let shifted = self.shift != Shift::Off;
         let upper;
         let label = match key {

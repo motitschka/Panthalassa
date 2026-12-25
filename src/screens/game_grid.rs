@@ -664,7 +664,7 @@ impl GameGrid {
             );
             let on = desk::look_of(look, i == focused);
             if i == focused {
-                bay::panel(gfx, r, STEP, on.ink, on.paper);
+                desk::plate(gfx, r, look, true);
             }
             let style = words(27, Weight::SemiBold, on.ink);
             let y = gfx.baseline(r.y, r.h, style);

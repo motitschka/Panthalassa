@@ -6,7 +6,7 @@ use super::behind::{self, Behind, Jolt, Moment, Page, middle_dy};
 use super::console_page::{ConsolePage, count_label, grid, new_scene};
 use crate::ctx::Ctx;
 use crate::library::db::Library;
-use crate::scene::{Frame, Scene, way_round as way};
+use crate::scene::{Frame, way_round as way};
 use crate::systems::{self, SYSTEMS, System};
 use crate::ui::anim::Eased;
 use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
@@ -26,6 +26,8 @@ const NOTICE: (f32, f32) = (314.0, 56.0);
 
 /// The bar with a square for every System, on the 1080 design.
 const MAP: Rect = Rect::new((W - 1120.0) / 2.0, 926.0, 1120.0, 64.0);
+/// Its top in the Minimal design, halfway between the tiles and the hints.
+const FLAT_MAP_Y: f32 = 894.0;
 const MAP_PAD: f32 = 24.0;
 /// The space a square is clicked in, the square, and how much larger and higher the chosen one is.
 const CELL: f32 = 42.0;
@@ -46,11 +48,17 @@ fn wrap(index: usize, steps: i32) -> usize {
     (index as i32 + steps).rem_euclid(SYSTEMS.len() as i32) as usize
 }
 
+/// Where the bar is, in the Minimal design if `plain`.
+fn map(plain: bool) -> Rect {
+    let y = if plain { FLAT_MAP_Y } else { MAP.y };
+    Rect::new(MAP.x, y + middle_dy(), MAP.w, MAP.h)
+}
+
 /// Where the square of the `i`-th System is clicked.
-fn cell(i: usize) -> Rect {
+fn cell(i: usize, plain: bool) -> Rect {
     let step = (MAP.w - 2.0 * MAP_PAD - CELL) / (SYSTEMS.len() - 1) as f32;
     let x = MAP.x + MAP_PAD + i as f32 * step;
-    Rect::new(x, MAP.y + middle_dy(), CELL, MAP.h)
+    Rect::new(x, map(plain).y, CELL, MAP.h)
 }
 
 /// The chosen System's index in System Order, from the System stored as last viewed: NES on the
@@ -186,13 +194,13 @@ impl Carousel {
         if !self.behind.is_moving() {
             self.save(ctx);
         }
-        self.hits = Self::places(&moment.frame);
+        self.hits = Self::places(&moment.frame, ctx.plain);
         moment
     }
 
     /// Where the Systems are clicked: their squares, and the islets close by, the chosen one first.
-    fn places(frame: &Frame) -> Vec<(Rect, usize)> {
-        let squares = (0..SYSTEMS.len()).map(|i| (cell(i), i));
+    fn places(frame: &Frame, plain: bool) -> Vec<(Rect, usize)> {
+        let squares = (0..SYSTEMS.len()).map(|i| (cell(i, plain), i));
         let mut near = frame.near.clone();
         near.sort_by_key(|n| n.by.abs());
         let islets = near.iter().map(|n| (behind::around(frame, n.middle), n.system));
@@ -254,13 +262,12 @@ impl Carousel {
 
     /// Draws a square for every System in its colour, the chosen one raised.
     fn draw_map(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
-        let r = Rect::new(MAP.x, MAP.y + middle_dy(), MAP.w, MAP.h);
-        bay::panel(gfx, r, STEP, look.ink, look.paper);
+        bay::panel(gfx, map(ctx.plain), STEP, look.ink, look.paper);
         for (i, system) in SYSTEMS.iter().enumerate() {
             let chosen = &mut self.chosen[i];
             chosen.set(if i == self.focus { 1.0 } else { 0.0 });
             let e = chosen.step(ctx.animate, SQUARE_TAU);
-            let cell = cell(i);
+            let cell = cell(i, ctx.plain);
             let size = SQUARE * (1.0 + GROWN * e);
             let mid = (cell.x + cell.w / 2.0, cell.y + cell.h / 2.0 - RAISED * e);
             let square = Rect::new(mid.0 - size / 2.0, mid.1 - size / 2.0, size, size);
@@ -296,7 +303,7 @@ impl Screen for Carousel {
             Input::Action(Action::Left) => self.go(-1, ctx),
             Input::Action(Action::Right) => self.go(1, ctx),
             Input::Action(Action::Up | Action::Down) if !ctx.repeat => {
-                self.behind.with(Scene::stumble);
+                self.behind.stumble();
             }
             Input::Action(Action::Confirm) => return self.open(ctx),
             Input::Action(Action::Sort) => {
@@ -463,7 +470,7 @@ mod tests {
                 assert_eq!(on(420.0, 780.0), ("nes", None), "the islet to the left");
                 assert_eq!(on(960.0, 500.0), ("nes", Some("NES".to_owned())), "its own");
                 assert_eq!(on(960.0, 200.0), ("nes", None), "the sky");
-                let last = cell(SYSTEMS.len() - 1);
+                let last = cell(SYSTEMS.len() - 1, false);
                 let (x, y) = (last.x + 20.0, last.y + 30.0 - (h - 1080.0) / 2.0);
                 assert_eq!(on(x, y), ("ps5", None), "a square");
             });
@@ -559,6 +566,25 @@ mod tests {
         act(&mut carousel, &mut ctx, Input::Action(Action::Right));
         carousel.step_scene(&ctx);
         assert_eq!(ctx.library.last_system().unwrap(), carousel.system().id);
+    }
+
+    #[test]
+    fn the_minimal_designs_bar_is_clear_of_the_tiles_and_the_hints() {
+        for h in [1080.0, 1200.0] {
+            ui::with_h(h, || {
+                let mut ctx = Ctx::empty();
+                ctx.plain = true;
+                let mut carousel = carousel(&ctx);
+                let frame = carousel.step_scene(&ctx).frame;
+                let chosen = frame.near.iter().find(|n| n.by == 0).unwrap();
+                let tile = behind::around(&frame, chosen.middle);
+                let bar = map(true);
+                // The chosen square and its line stick out at the top.
+                let top = bar.y + bar.h / 2.0 - RAISED - SQUARE * (1.0 + GROWN) / 2.0 - 5.0;
+                assert!(top >= tile.y + tile.h + 20.0, "{top}");
+                assert!(bar.y + bar.h + 20.0 <= crate::ui::desk::hints_top(), "{bar:?}");
+            });
+        }
     }
 
     #[test]

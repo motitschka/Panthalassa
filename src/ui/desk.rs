@@ -87,7 +87,11 @@ pub const fn lead(look: Palette) -> TextStyle {
 pub fn plate(gfx: &mut Gfx<'_>, r: Rect, look: Palette, chosen: bool) -> Palette {
     let on = look_of(look, chosen);
     // The line round it stays the look's own: light in the evening, but dark round yellow.
-    bay::panel(gfx, r, STEP, on.ink, on.paper);
+    if chosen {
+        bay::focus_panel(gfx, r, STEP, on.ink, on.paper, 1.0);
+    } else {
+        bay::panel(gfx, r, STEP, on.ink, on.paper);
+    }
     on
 }
 

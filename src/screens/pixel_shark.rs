@@ -24,6 +24,9 @@ const FLIES_FOR: f32 = 0.24;
 const FLIES_AT: f32 = 46.0;
 /// How long it takes from there down to the ground.
 const LANDS: f32 = 0.16;
+/// How long it takes to bump into the end of a row and back, and how far it goes.
+const STUMBLE: f32 = 0.22;
+const BUMPS: f32 = 22.0;
 /// Its tail goes there and back in this time.
 const SWAY: f32 = std::f32::consts::TAU / 2.6;
 /// It blinks this often, for this long, and waves this often, for three times to and fro.
@@ -44,6 +47,11 @@ enum Moves {
         act: Act,
         from: (f32, f32),
         high: f32,
+        t: f32,
+    },
+    /// To the left (-1) or right (1), where the row doesn't go on, or on the spot (0).
+    Stumbles {
+        by: i32,
         t: f32,
     },
     /// On the spot, over the Systems that rush by.
@@ -100,6 +108,18 @@ impl PixelShark {
             self.go_on(&was, subject, to);
         }
         self.advance(dt, subject, to);
+    }
+
+    /// It doesn't go on to the left (-1) or right (1), or up or down (0).
+    pub fn stumble(&mut self, by: i32) {
+        // Not before it is there, nor in the air.
+        if self.was.is_none() || !matches!(self.moves, Moves::Rests | Moves::Runs { .. }) {
+            return;
+        }
+        if by != 0 {
+            self.flipped = by < 0;
+        }
+        self.moves = Moves::Stumbles { by, t: 0.0 };
     }
 
     /// Starts what it does for the way from `was` to `now`, where it belongs at `to`.
@@ -165,6 +185,16 @@ impl PixelShark {
                     self.rest(subject);
                 }
             }
+            Moves::Stumbles { by, t } => {
+                *t += dt;
+                let k = (*t / STUMBLE).min(1.0);
+                let far = BUMPS * (k * std::f32::consts::PI).sin();
+                self.at = (to.0 + *by as f32 * far, to.1);
+                if *t >= STUMBLE {
+                    self.at = to;
+                    self.rest(subject);
+                }
+            }
             Moves::Jumps { from, high, t, .. } => {
                 *t += dt;
                 let k = airborne(*t);
@@ -222,6 +252,7 @@ impl PixelShark {
                     of(Act::Stand, self.rests / SWAY)
                 }
             }
+            Moves::Stumbles { .. } => (Act::Crouch, 0),
             Moves::Runs { .. } => of(Act::Run, self.clock * RUN_FPS / Act::Run.frames() as f32),
             Moves::Jumps { t, .. } if !(CROUCH..JUMP - CROUCH).contains(&t) => (Act::Crouch, 0),
             // A jump's pictures come once.
@@ -358,6 +389,32 @@ mod tests {
             assert_eq!(did[0].flipped, flipped, "to {chosen}");
             assert!(did.iter().all(|s| s.at == stands.at));
         }
+    }
+
+    #[test]
+    fn it_bumps_into_the_end_of_a_row_and_stands_again() {
+        let subject = row(0, 3);
+        for (by, flipped) in [(1, false), (-1, true)] {
+            let mut shark = at(&subject);
+            let ground = shark.sprite().at;
+            shark.stumble(by);
+            let did = run(&mut shark, &subject, 1.0);
+            assert_eq!(acts(&did), [Act::Crouch, Act::Stand]);
+            assert_eq!(did[0].flipped, flipped);
+            let far = did.iter().map(|s| (s.at.0 - ground.0) * by as f32);
+            assert!(far.fold(0.0, f32::max) > 15.0);
+            assert_eq!(did.last().unwrap().at, ground);
+        }
+        // Up and down it does so on the spot, and never with Reduced motion.
+        let mut shark = at(&subject);
+        let ground = shark.sprite().at;
+        shark.stumble(0);
+        let did = run(&mut shark, &subject, 1.0);
+        assert_eq!(acts(&did), [Act::Crouch, Act::Stand]);
+        assert!(did.iter().all(|s| s.at == ground));
+        shark.stumble(1);
+        shark.step(&subject, false, true, DT);
+        assert_eq!((shark.sprite().act, shark.sprite().at), (Act::Stand, ground));
     }
 
     #[test]

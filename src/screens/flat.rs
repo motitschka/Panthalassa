@@ -8,16 +8,19 @@ use crate::scene::math::{follow, mul, scale, shift, stretch};
 use crate::scene::{Card, FOCAL, Frame, Near, Subject, way_round};
 use crate::systems::SYSTEMS;
 use crate::ui::anim::lerp;
+use crate::ui::bay::MARGIN;
 use crate::ui::{Rect, W};
 
 /// The chosen cover of a row, the ones after it from its top on, and the ones before it down to its
-/// bottom, on the 1080 design. The box about the chosen one is under the ones after it.
+/// bottom, on the 1080 design. The box about the chosen one is under the ones after it. At either side
+/// the whole ones keep the margin, and a part of the next one shows that the row goes on.
 const CHOSEN: Rect = Rect::new(360.0, 190.0, 449.0, 674.0);
-const SMALL: (f32, f32) = (240.0, 360.0);
+const SMALL: (f32, f32) = (224.0, 336.0);
 const GAP: f32 = 30.0;
 /// Where the ones after it begin, and the box.
-pub const AFTER: f32 = CHOSEN.x + CHOSEN.w + 50.0;
-const BEFORE: f32 = CHOSEN.x - 50.0;
+pub const AFTER: f32 = CHOSEN.x + CHOSEN.w + 55.0;
+/// Where the ones before it end.
+const BEFORE: f32 = MARGIN + SMALL.0;
 /// A Game by itself, left of what its page says.
 const ALONE: Rect = Rect::new(150.0, 160.0, 493.0, 740.0);
 /// What is chosen in a list or a grid, right of it and of the shark.
@@ -110,7 +113,7 @@ impl Flat {
                 let row = shelf.map_or(Row::System(*system), Row::Shelf);
                 let slots = covers.iter().enumerate();
                 let slots = slots.map(|(k, &cover)| (cover, k as i32 - *chosen as i32));
-                let mut slots: Vec<_> = slots.filter(|(_, slot)| (-2..=4).contains(slot)).collect();
+                let mut slots: Vec<_> = slots.filter(|(_, slot)| (-2..=5).contains(slot)).collect();
                 // The chosen one lies over the others.
                 slots.sort_by_key(|(_, slot)| -slot.abs());
                 let places = slots
@@ -148,6 +151,14 @@ impl Flat {
             // A System without Games still has something at the left.
             let r = Rect::new(CHOSEN.x, CHOSEN.y + dy, CHOSEN.w, CHOSEN.w);
             frame.near.push(tile(*system, 0, r));
+        }
+    }
+
+    /// The row doesn't go on to the left (-1) or right (1): its covers glide back from a little way on.
+    pub fn bump(&mut self, by: i32) {
+        const FAR: f32 = 26.0;
+        for (_, r) in &mut self.covers {
+            r.x -= by as f32 * FAR;
         }
     }
 
@@ -264,6 +275,21 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn a_part_of_the_next_cover_shows_at_either_side() {
+        let (left, right) = (place(-1), place(4));
+        assert_eq!((left.x, right.x + right.w), (MARGIN, W - MARGIN));
+        let shows = [place(-2).x + SMALL.0, W - place(5).x];
+        assert!(shows.iter().all(|&w| w >= 30.0), "{shows:?}");
+        assert!(place(-3).x + SMALL.0 <= 0.0 && place(6).x >= W);
+        let mut frame = frame();
+        let covers: Vec<u64> = (1..=20).collect();
+        Flat::default().lay(&mut frame, &row(0, &covers, 9), true, 0.0);
+        let mut there: Vec<u64> = places(&frame).iter().map(|p| p.0).collect();
+        there.sort();
+        assert_eq!(there, (8..=15).collect::<Vec<u64>>());
     }
 
     #[test]

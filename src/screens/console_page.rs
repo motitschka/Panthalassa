@@ -32,6 +32,9 @@ const NOTICE: (f32, f32) = (256.0, 56.0);
 /// Where it is in the Minimal design.
 const BELOW_COVERS: f32 = 900.0;
 
+/// What the button that opens the grid does while the emulator is missing.
+const HELP: &str = "How to install it";
+
 /// How many Games Page Up and Page Down go along the row: as many as are in the picture.
 const PAGE: usize = 5;
 
@@ -132,7 +135,7 @@ impl ConsolePage {
         if to == self.focus {
             // Only the first press of a hold jolts the end.
             if !std::mem::replace(&mut self.at_the_end, true) {
-                self.behind.with(|scene| scene.bump(way));
+                self.behind.bump(way);
             }
             return;
         }
@@ -224,7 +227,6 @@ impl ConsolePage {
             let style = words(26, Weight::SemiBold, NAVY);
             let text = format!("{} isn't installed.", emulator.name);
             let key = glyph_label(Action::Sort, ctx.input_kind, ctx.button_style);
-            const HELP: &str = "How to install it";
             const PAD: f32 = 22.0;
             const GAP: f32 = 12.0;
             let (text_w, help_w) = (gfx.measure(&text, style), gfx.measure(HELP, style));
@@ -291,7 +293,7 @@ impl Screen for ConsolePage {
             Input::Action(Action::PageDown) => self.go((self.focus + PAGE).min(last), 1),
             // There is only this row.
             Input::Action(Action::Up | Action::Down) if !ctx.repeat => {
-                self.behind.with(Scene::stumble);
+                self.behind.stumble();
             }
             // The first click on a cover goes there, the next one opens the Game.
             Input::Pointer(Pointer::Click { x, y }) => match hit(&self.hits, x, y) {
@@ -352,8 +354,8 @@ impl Screen for ConsolePage {
             hints.push(Hint::new(&[Action::Options], "Options"));
         }
         if self.has_grid() {
-            let empty = self.games.is_empty();
-            let label = if empty { "How to install it" } else { "See all" };
+            // As the notice says.
+            let label = if self.is_missing { HELP } else { "See all" };
             hints.push(Hint::new(&[Action::Sort], label));
         }
         hints.push(Hint::new(&[Action::Back], "Systems"));
@@ -519,5 +521,17 @@ mod tests {
         let title = act(&mut page, &mut ctx, Action::Sort);
         assert_eq!(title.as_deref(), Some(system("wiiu").name));
         assert_eq!(page.hints()[0], Hint::new(&[Action::Sort], "How to install it"));
+        // With Games, too, the button is called what the notice calls it.
+        let games = [FoundGame {
+            system: "wiiu",
+            rel_path: "wiiu/Tank Trap.wua".to_owned(),
+            title: "Tank Trap".to_owned(),
+        }];
+        ctx.library.sync_system("wiiu", &games, 0).unwrap();
+        ctx.revision += 1;
+        page.sync(&ctx, Instant::now());
+        let hints = page.hints();
+        let sort: Vec<_> = hints.iter().filter(|h| h.actions[..] == [Action::Sort]).collect();
+        assert_eq!(sort, [&Hint::new(&[Action::Sort], "How to install it")]);
     }
 }

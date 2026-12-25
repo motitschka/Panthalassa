@@ -115,7 +115,11 @@ impl Systems {
         // One that isn't ticked is duller, unless it is the chosen one.
         let dull = !ticked && self.focus != Focus::Tile(i);
         let paper = on.paper.mix(on.ink, if dull { 0.14 } else { 0.0 });
-        bay::panel(gfx, r, STEP, on.ink, paper);
+        if self.focus == Focus::Tile(i) {
+            desk::plate(gfx, r, look, true);
+        } else {
+            bay::panel(gfx, r, STEP, on.ink, paper);
+        }
         let y = r.y + (r.h - MARK) / 2.0;
         let colour = Colour::hex(system.colour);
         mark(gfx, (r.x + PAD, y), MARK, colour, on, ticked);

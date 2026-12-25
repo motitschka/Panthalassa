@@ -86,7 +86,7 @@ pub struct Ctx {
     /// Whether it is evening now; `app.rs` sets it every frame. Screenshot mode and tests don't
     /// look at the clock: there it is evening only if `daylight` always is.
     pub evening: bool,
-    /// Whether the player chose the Minimal design (FR-UI-13): no shark and no islands. `app.rs` loads
+    /// Whether the player chose the Minimal design (FR-UI-13): flat, without the islands. `app.rs` loads
     /// it from the library at start.
     pub minimal: bool,
     /// Whether the menus are drawn that way: `app.rs` sets it every frame, also without OpenGL.

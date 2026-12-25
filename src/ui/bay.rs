@@ -166,6 +166,17 @@ pub fn panel(gfx: &mut Gfx<'_>, r: Rect, g: f32, line: Colour, fill: Colour) {
     stepped(gfx, r.inset(LINE), g, fill);
 }
 
+/// The panel of what has focus, as far as `part` says (0 to 1). In the Minimal design it alone has a
+/// line, a dark one: by day yellow is as light as what is round it.
+pub fn focus_panel(gfx: &mut Gfx<'_>, r: Rect, g: f32, line: Colour, fill: Colour, part: f32) {
+    if !gfx.is_plain() {
+        return panel(gfx, r, g, line, fill);
+    }
+    panel(gfx, r, g, line, fill.mix(NAVY, part));
+    // Round corners that run alongside the outer ones.
+    panel(gfx, r.inset(LINE), g - LINE / 2.0, line, fill);
+}
+
 /// The key cap for `label` with its left edge at `x`, centred on `cy`; returns its width.
 pub fn key_cap(gfx: &mut Gfx<'_>, x: f32, cy: f32, label: &str, look: Palette) -> f32 {
     const H: f32 = 36.0;
@@ -181,6 +192,34 @@ pub fn key_cap(gfx: &mut Gfx<'_>, x: f32, cy: f32, label: &str, look: Palette) -
 pub fn key_cap_width(gfx: &mut Gfx<'_>, label: &str) -> f32 {
     let style = words(22, Weight::Bold, NAVY);
     (gfx.measure(label, style) + 18.0).max(38.0).round()
+}
+
+/// White or dark letters, whichever can be read better on `colour`.
+pub fn letters_on(colour: Colour) -> Colour {
+    if contrast(WHITE, colour) >= contrast(NAVY, colour) {
+        WHITE
+    } else {
+        NAVY
+    }
+}
+
+/// WCAG relative luminance.
+fn luminance(c: Colour) -> f32 {
+    let f = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+}
+
+/// WCAG contrast, from 1 to 21.
+fn contrast(a: Colour, b: Colour) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// Draws the runs of `x` in `rows` as pixels of `size`, the first at (`x`, `y`).
@@ -466,24 +505,6 @@ pub fn picture_cover(picture: &Picture) -> Pixels {
 mod tests {
     use super::*;
 
-    /// WCAG relative luminance.
-    fn luminance(c: Colour) -> f32 {
-        let f = |v: u8| {
-            let v = v as f32 / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
-    }
-
-    fn contrast(a: Colour, b: Colour) -> f32 {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
     #[test]
     fn letters_on_panels_can_be_read_by_day_and_in_the_evening() {
         for look in [Palette::at(0.0), Palette::at(1.0)] {
@@ -491,6 +512,26 @@ mod tests {
             assert!(contrast(look.soft, look.paper) >= 4.5, "{look:?}");
         }
         assert!(contrast(NAVY, YELLOW) >= 4.5);
+    }
+
+    #[test]
+    fn letters_on_every_systems_colour_can_be_read() {
+        for system in &crate::systems::SYSTEMS {
+            let colour = Colour::hex(system.colour);
+            let c = contrast(letters_on(colour), colour);
+            assert!(c >= 4.1, "{}: {c}", system.name);
+        }
+    }
+
+    /// By day yellow is no darker than the ground, so what has focus needs its line.
+    #[test]
+    fn the_line_of_what_has_focus_stands_out_by_day() {
+        let day = Palette::at(0.0);
+        assert!(contrast(YELLOW, ground(day)) < 1.5);
+        for beside in [ground(day), day.paper, YELLOW] {
+            assert!(contrast(NAVY, beside) >= 4.5, "{beside:?}");
+        }
+        assert!(contrast(YELLOW, ground(Palette::at(1.0))) >= 4.5);
     }
 
     #[test]

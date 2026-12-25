@@ -365,8 +365,11 @@ impl Home {
             self.at_the_end = false;
             self.moved(x, y);
         } else if !std::mem::replace(&mut self.at_the_end, true) {
-            self.behind
-                .with(|scene| if y == 0 { scene.bump(x) } else { scene.stumble() });
+            if y == 0 {
+                self.behind.bump(x);
+            } else {
+                self.behind.stumble();
+            }
         }
     }
 
@@ -525,7 +528,7 @@ impl Home {
             let h = NAME_H * grown;
             let r = Rect::new(bay::MARGIN + NAME_MOVES * e, y + (NAME_H - h) / 2.0, w, h);
             if on {
-                bay::panel(gfx, r, STEP, look.ink, YELLOW);
+                bay::focus_panel(gfx, r, STEP, look.ink, YELLOW, 1.0);
             }
             let base = gfx.baseline(r.y, r.h, style);
             gfx.text(r.x + 22.0 * grown, base, name(row.shelf), style, Align::Left);

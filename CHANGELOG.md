@@ -10,6 +10,14 @@
 ### Changed
 - **New installations start with the Minimal design.** Settings → Display → Design turns on the full one with the
   islands and the opening. If you already use Panthalassa, nothing changes.
+- **The Minimal design is easier to read.** What has focus has a dark line, light System colours have dark letters,
+  and a part of the next cover shows that a row goes on.
+
+### Fixed
+- In the Minimal design the covers and the shark show when a row doesn't go on, as in the full one.
+- In the Minimal design the bar with all Systems no longer touches the button hints, and the controller test no
+  longer speaks of a handheld that isn't there.
+- X is called "How to install it" everywhere on the page of a System whose emulator is missing.
 
 ## 0.4.0-beta.1 (2026-12-24)
 
