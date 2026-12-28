@@ -107,6 +107,10 @@ an older version cached stay in `artwork/hero/`, unread, and a library that name
 
 **The official System logos are gone** (the owner's word, 2026-12-24): the Systems show their names in the app's lettering.
 
+**Panthalassa's own System logos are drawn** (2026-12-25), one SVG per System in `design/panthalassa/logos/`, by
+`design/panthalassa/tools/logos.py`: each System's shape in whole pixels with the fin where its maker's logo would be. None is
+traced from an official logo. The app doesn't show them yet.
+
 What holds for all of them:
 
 - Everything is drawn from Rust: the menus on SDL3's renderer, the scene with OpenGL beside it (ADR 0025).
