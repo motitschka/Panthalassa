@@ -884,7 +884,7 @@ fn resize(gl: &Gl, small: &mut Small, target: u32, size: (u32, u32)) -> Result<(
 }
 
 /// OpenGL's own number for a texture of the `opengl` renderer.
-fn opengl_number(texture: &Texture<'_>) -> Result<u32, String> {
+pub(crate) fn opengl_number(texture: &Texture<'_>) -> Result<u32, String> {
     // SAFETY: the texture is alive; missing properties read as 0.
     let (number, target) = unsafe {
         let p = SDL_GetTextureProperties(texture.raw());

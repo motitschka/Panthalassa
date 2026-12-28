@@ -1,7 +1,8 @@
 //! libretro OpenGL hardware rendering (ADR 0003): a Core that asks for it with `SET_HW_RENDER`
-//! draws into a framebuffer object of the host's, in an OpenGL context of its own. Each frame it
-//! draws is read back into a [`Frame`] (`Rgba32`), so the frontend shows it like any other: the
-//! Core's context shares nothing with the frontend's.
+//! draws into a framebuffer object of the host's, in an OpenGL context of its own, which shares
+//! nothing with the frontend's. Each frame it draws is copied into a texture that the host hands to
+//! the frontend ([`SharedPicture`], ADR 0026). Where the host can't, the frame is read back into a
+//! [`Frame`] (`Rgba32`), which the frontend shows like any other.
 //!
 //! Windows and contexts are the frontend's, behind [`GlHost`]; this module makes the few OpenGL
 //! calls the libretro protocol needs (the FBO, reading a frame back) through function pointers
@@ -12,7 +13,7 @@ use std::fmt;
 
 use super::callbacks;
 use super::ffi::{HwContextResetFn, HwGetProcAddressFn, ProcAddress};
-use super::{AvInfo, Frame, PixelFormat};
+use super::{AvInfo, Frame, PixelFormat, Video};
 
 /// The OpenGL context a Core asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,8 +53,22 @@ pub trait GlHost {
         // SAFETY: `name` is NUL-terminated, all the loader asks.
         unsafe { self.loader()(name.as_ptr()) }
     }
+    /// Hands `texture`, a texture of the Core's context, which is current, to the frontend. `Err`
+    /// says why this host can't: the Core's frames are read back then.
+    fn share(&mut self, _texture: u32) -> Result<Box<dyn SharedPicture>, String> {
+        Err("this host reads frames back".into())
+    }
     /// Destroys the Core's context, leaving the frontend's current.
     fn destroy_context(&mut self);
+}
+
+/// A texture of the Core's context that the frontend can draw from its own.
+pub trait SharedPicture {
+    /// No two pictures have the same.
+    fn number(&self) -> u64;
+    /// Makes `texture`, a texture of the current context, show this picture from now on, with
+    /// everything the Core draws into it later.
+    fn show_in(&self, texture: u32) -> Result<(), String>;
 }
 
 /// What a Core asked for in `SET_HW_RENDER`.
@@ -85,6 +100,13 @@ const GL_CLAMP_TO_EDGE: GLint = 0x812F;
 const GL_FRAMEBUFFER: GLenum = 0x8D40;
 const GL_READ_FRAMEBUFFER: GLenum = 0x8CA8;
 const GL_READ_FRAMEBUFFER_BINDING: GLenum = 0x8CAA;
+const GL_DRAW_FRAMEBUFFER: GLenum = 0x8CA9;
+const GL_DRAW_FRAMEBUFFER_BINDING: GLenum = 0x8CA6;
+const GL_TEXTURE_BINDING_2D: GLenum = 0x8069;
+const GL_NEAREST: GLenum = 0x2600;
+const GL_SCISSOR_TEST: GLenum = 0x0C11;
+const GL_PIXEL_UNPACK_BUFFER: GLenum = 0x88EC;
+const GL_PIXEL_UNPACK_BUFFER_BINDING: GLenum = 0x88EF;
 const GL_FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
 const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
 const GL_DEPTH_ATTACHMENT: GLenum = 0x8D00;
@@ -147,6 +169,11 @@ gl_functions! {
     bind_renderbuffer = c"glBindRenderbuffer": fn(GLenum, GLuint);
     renderbuffer_storage = c"glRenderbufferStorage": fn(GLenum, GLenum, GLsizei, GLsizei);
     framebuffer_renderbuffer = c"glFramebufferRenderbuffer": fn(GLenum, GLenum, GLenum, GLuint);
+    blit_framebuffer = c"glBlitFramebuffer":
+        fn(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, u32, GLenum);
+    is_enabled = c"glIsEnabled": fn(GLenum) -> u8;
+    enable = c"glEnable": fn(GLenum);
+    disable = c"glDisable": fn(GLenum);
     clear_color = c"glClearColor": fn(f32, f32, f32, f32);
     clear = c"glClear": fn(u32);
     get_integer_v = c"glGetIntegerv": fn(GLenum, *mut GLint);
@@ -167,6 +194,10 @@ pub(super) struct Hw {
     fbo: Fbo,
     /// The size the FBO was last made, or tried, at.
     asked: (u32, u32),
+    /// The last picture the Core drew, for the frontend.
+    shown: Option<Shown>,
+    /// The host can share pictures, as far as is known.
+    can_share: bool,
 }
 
 /// The size of FBO a Core with geometry `av` draws into: its maximum size, else its base size.
@@ -211,6 +242,8 @@ impl Hw {
                 request,
                 fbo,
                 asked: size,
+                shown: None,
+                can_share: true,
             })
         });
         let hw = match made {
@@ -236,21 +269,93 @@ impl Hw {
         Ok(hw)
     }
 
-    /// Runs `f` (a `retro_run`) with the Core's context current, then reads the frame it drew into
-    /// the FBO, if it drew one, into the callbacks' frame. First the FBO grows if the Core's
-    /// maximum size did.
-    pub fn run(&mut self, f: impl FnOnce()) {
+    /// Runs `f` (a `retro_run`) with the Core's context current, then takes the frame it drew into
+    /// the FBO, if it drew one: into the picture shared with the frontend, which returns true, or read
+    /// back into the callbacks' frame. First the FBO grows if the Core's maximum size did.
+    pub fn run(&mut self, f: impl FnOnce()) -> bool {
         host(|h| h.make_core_current());
         if let Some(size) = callbacks::with(|s| grown(self.asked, &s.av_info)).flatten() {
             self.resize(size);
         }
         f();
-        callbacks::with(|s| {
-            if let Some((width, height)) = s.hw_size.take() {
-                self.read(&mut s.frame, width, height);
-            }
-        });
+        let drawn = callbacks::with(|s| s.hw_size.take()).flatten();
+        let size = drawn.map(|(w, h)| (w.min(self.fbo.width), h.min(self.fbo.height)));
+        let shared = size.is_some_and(|size| self.share(size));
+        if let Some(size) = size
+            && !shared
+        {
+            let upright = !self.request.bottom_left_origin;
+            callbacks::with(|s| read(&self.gl, self.fbo.fbo, size, upright, &mut s.frame));
+        }
         host(|h| h.make_frontend_current());
+        shared
+    }
+
+    /// The picture shared with the frontend, once [`Hw::run`] has returned true.
+    pub fn shared(&self) -> Option<Video<'_>> {
+        self.shown.as_ref().map(|shown| Video::Shared {
+            picture: shown.picture.as_ref(),
+            width: shown.size.0,
+            height: shown.size.1,
+        })
+    }
+
+    /// The pixels of the picture shared with the frontend.
+    pub fn pixels(&self) -> Frame {
+        let mut frame = Frame::default();
+        if let Some(shown) = &self.shown {
+            host(|h| h.make_core_current());
+            read(&self.gl, shown.fbo, shown.size, true, &mut frame);
+            host(|h| h.make_frontend_current());
+        }
+        frame
+    }
+
+    /// Copies the picture of `size` in the FBO into the one shared with the frontend, with the Core's
+    /// context current. False if there can't be one.
+    fn share(&mut self, size: (u32, u32)) -> bool {
+        if !self.can_share || size.0 == 0 || size.1 == 0 {
+            return false;
+        }
+        if self.shown.as_ref().is_none_or(|shown| shown.size != size) {
+            if let Some(old) = self.shown.take() {
+                old.delete(&self.gl);
+            }
+            match Shown::new(&self.gl, size) {
+                Ok(shown) => self.shown = Some(shown),
+                Err(e) => {
+                    eprintln!("panthalassa: the Core's frames are read back: {e}");
+                    self.can_share = false;
+                    return false;
+                }
+            }
+        }
+        let Some(shown) = &self.shown else { return false };
+        let gl = &self.gl;
+        let (w, h) = (size.0 as GLint, size.1 as GLint);
+        // The shared picture has its top row first.
+        let (first, last) = if self.request.bottom_left_origin {
+            (h, 0)
+        } else {
+            (0, h)
+        };
+        // SAFETY: the Core's context is current and both framebuffers are its own, live and at least
+        // `w × h` big. The bindings and the scissor test, all that a blit heeds, are put back.
+        unsafe {
+            let bound = Bound::framebuffers(gl);
+            let scissor = (gl.is_enabled)(GL_SCISSOR_TEST) != 0;
+            if scissor {
+                (gl.disable)(GL_SCISSOR_TEST);
+            }
+            (gl.bind_framebuffer)(GL_READ_FRAMEBUFFER, self.fbo.fbo);
+            (gl.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, shown.fbo);
+            (gl.blit_framebuffer)(0, 0, w, h, 0, first, w, last, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            if scissor {
+                (gl.enable)(GL_SCISSOR_TEST);
+            }
+            bound.restore(gl);
+        }
+        true
     }
 
     /// Runs `f`, a call into the Core outside `retro_run` (serializing, unserializing, a reset), with
@@ -304,63 +409,191 @@ impl Hw {
             unsafe { destroy() };
         }
         f();
+        if let Some(shown) = self.shown.take() {
+            shown.delete(&self.gl);
+        }
         self.fbo.delete(&self.gl);
         callbacks::set_fbo(0);
         callbacks::set_loader(None);
         host(|h| h.destroy_context());
     }
+}
 
-    /// Reads the `width × height` picture (at most the FBO's size) into `frame`, top row first,
-    /// with the Core's context current.
-    fn read(&self, frame: &mut Frame, width: u32, height: u32) {
-        let (w, h) = (width.min(self.fbo.width), height.min(self.fbo.height));
-        let pitch = w as usize * 4;
-        frame.data.resize(pitch * h as usize, 0);
-        let gl = &self.gl;
-        // SAFETY: the Core's context is current. `frame.data` holds `w × h` RGBA pixels, which is
-        // what `glReadPixels` writes with no pack buffer bound and the pack state set here: rows
-        // packed (no row length), 4-byte aligned, none skipped. The Core's bindings and pack state
-        // are put back as they were.
+/// Reads the picture of `size` in the framebuffer `fbo` into `frame`, top row first, with the Core's
+/// context current. `upright` says that the framebuffer has its top row first too.
+fn read(gl: &Gl, fbo: GLuint, (w, h): (u32, u32), upright: bool, frame: &mut Frame) {
+    let pitch = w as usize * 4;
+    frame.data.resize(pitch * h as usize, 0);
+    // SAFETY: the Core's context is current. `frame.data` holds `w × h` RGBA pixels, which is
+    // what `glReadPixels` writes with no pack buffer bound and the pack state set here: rows
+    // packed (no row length), 4-byte aligned, none skipped. The Core's bindings and pack state
+    // are put back as they were.
+    unsafe {
+        let (mut read_fbo, mut pack_buffer) = (0, 0);
+        (gl.get_integer_v)(GL_READ_FRAMEBUFFER_BINDING, &mut read_fbo);
+        (gl.get_integer_v)(GL_PIXEL_PACK_BUFFER_BINDING, &mut pack_buffer);
+        // Each pack parameter with the value it reads with; swapped for the Core's below.
+        let mut pack = [
+            (GL_PACK_ROW_LENGTH, 0),
+            (GL_PACK_SKIP_ROWS, 0),
+            (GL_PACK_SKIP_PIXELS, 0),
+            (GL_PACK_ALIGNMENT, 4),
+        ];
+        for (name, value) in &mut pack {
+            let ours = *value;
+            (gl.get_integer_v)(*name, value);
+            (gl.pixel_store_i)(*name, ours);
+        }
+        (gl.bind_framebuffer)(GL_READ_FRAMEBUFFER, fbo);
+        (gl.bind_buffer)(GL_PIXEL_PACK_BUFFER, 0);
+        (gl.read_pixels)(
+            0,
+            0,
+            w as GLsizei,
+            h as GLsizei,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            frame.data.as_mut_ptr().cast(),
+        );
+        for (name, core) in pack {
+            (gl.pixel_store_i)(name, core);
+        }
+        (gl.bind_buffer)(GL_PIXEL_PACK_BUFFER, pack_buffer as GLuint);
+        (gl.bind_framebuffer)(GL_READ_FRAMEBUFFER, read_fbo as GLuint);
+    }
+    if !upright {
+        flip_rows(&mut frame.data, pitch);
+    }
+    frame.width = w;
+    frame.height = h;
+    frame.pitch = pitch;
+    frame.format = PixelFormat::Rgba32;
+}
+
+/// The framebuffers a Core has bound, to be put back.
+struct Bound {
+    read: GLint,
+    draw: GLint,
+}
+
+impl Bound {
+    /// # Safety
+    /// The Core's context is current.
+    unsafe fn framebuffers(gl: &Gl) -> Bound {
+        let mut bound = Bound { read: 0, draw: 0 };
+        // SAFETY: the caller's contract; the pointers are to live fields.
         unsafe {
-            let (mut read_fbo, mut pack_buffer) = (0, 0);
-            (gl.get_integer_v)(GL_READ_FRAMEBUFFER_BINDING, &mut read_fbo);
-            (gl.get_integer_v)(GL_PIXEL_PACK_BUFFER_BINDING, &mut pack_buffer);
-            // Each pack parameter with the value it reads with; swapped for the Core's below.
-            let mut pack = [
-                (GL_PACK_ROW_LENGTH, 0),
-                (GL_PACK_SKIP_ROWS, 0),
-                (GL_PACK_SKIP_PIXELS, 0),
-                (GL_PACK_ALIGNMENT, 4),
-            ];
-            for (name, value) in &mut pack {
-                let ours = *value;
-                (gl.get_integer_v)(*name, value);
-                (gl.pixel_store_i)(*name, ours);
-            }
-            (gl.bind_framebuffer)(GL_READ_FRAMEBUFFER, self.fbo.fbo);
-            (gl.bind_buffer)(GL_PIXEL_PACK_BUFFER, 0);
-            (gl.read_pixels)(
-                0,
-                0,
-                w as GLsizei,
-                h as GLsizei,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                frame.data.as_mut_ptr().cast(),
-            );
-            for (name, core) in pack {
-                (gl.pixel_store_i)(name, core);
-            }
-            (gl.bind_buffer)(GL_PIXEL_PACK_BUFFER, pack_buffer as GLuint);
-            (gl.bind_framebuffer)(GL_READ_FRAMEBUFFER, read_fbo as GLuint);
+            (gl.get_integer_v)(GL_READ_FRAMEBUFFER_BINDING, &mut bound.read);
+            (gl.get_integer_v)(GL_DRAW_FRAMEBUFFER_BINDING, &mut bound.draw);
         }
-        if self.request.bottom_left_origin {
-            flip_rows(&mut frame.data, pitch);
+        bound
+    }
+
+    /// # Safety
+    /// As for [`Bound::framebuffers`], with the same context.
+    unsafe fn restore(self, gl: &Gl) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            (gl.bind_framebuffer)(GL_READ_FRAMEBUFFER, self.read as GLuint);
+            (gl.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, self.draw as GLuint);
         }
-        frame.width = w;
-        frame.height = h;
-        frame.pitch = pitch;
-        frame.format = PixelFormat::Rgba32;
+    }
+}
+
+/// The picture shared with the frontend: a texture as big as the picture, its top row first, in a
+/// framebuffer to copy into.
+struct Shown {
+    size: (u32, u32),
+    fbo: GLuint,
+    texture: GLuint,
+    picture: Box<dyn SharedPicture>,
+}
+
+impl Shown {
+    /// Makes one of `size` with the Core's context current, in the middle of the Game: the Core's
+    /// bindings stay as they are.
+    fn new(gl: &Gl, size: (u32, u32)) -> Result<Shown, String> {
+        let (mut fbo, mut texture) = (0, 0);
+        // SAFETY: the Core's context is current; every pointer is to a live local, or null, which
+        // with no unpack buffer bound leaves the texture's pixels undefined until the first copy.
+        let status = unsafe {
+            let bound = Bound::framebuffers(gl);
+            let (mut bound_texture, mut unpack_buffer) = (0, 0);
+            (gl.get_integer_v)(GL_TEXTURE_BINDING_2D, &mut bound_texture);
+            (gl.get_integer_v)(GL_PIXEL_UNPACK_BUFFER_BINDING, &mut unpack_buffer);
+            (gl.bind_buffer)(GL_PIXEL_UNPACK_BUFFER, 0);
+            (gl.gen_textures)(1, &mut texture);
+            (gl.bind_texture)(GL_TEXTURE_2D, texture);
+            color_texture(gl, size);
+            (gl.bind_texture)(GL_TEXTURE_2D, bound_texture as GLuint);
+            (gl.bind_buffer)(GL_PIXEL_UNPACK_BUFFER, unpack_buffer as GLuint);
+            (gl.gen_framebuffers)(1, &mut fbo);
+            (gl.bind_framebuffer)(GL_FRAMEBUFFER, fbo);
+            (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            let status = (gl.check_framebuffer_status)(GL_FRAMEBUFFER);
+            bound.restore(gl);
+            status
+        };
+        let picture = if status == GL_FRAMEBUFFER_COMPLETE {
+            host(|h| h.share(texture)).unwrap_or_else(|| Err("no OpenGL host".into()))
+        } else {
+            Err(format!("the framebuffer is incomplete ({status:#x})"))
+        };
+        match picture {
+            Ok(picture) => Ok(Shown {
+                size,
+                fbo,
+                texture,
+                picture,
+            }),
+            Err(e) => {
+                delete_picture(gl, fbo, texture);
+                Err(e)
+            }
+        }
+    }
+
+    /// Deletes it, with the Core's context current. The frontend's texture keeps the picture.
+    fn delete(self, gl: &Gl) {
+        delete_picture(gl, self.fbo, self.texture);
+    }
+}
+
+/// Deletes a framebuffer and its texture, neither of them bound, with the Core's context current.
+fn delete_picture(gl: &Gl, fbo: GLuint, texture: GLuint) {
+    // SAFETY: the Core's context is current and both names are live locals.
+    unsafe {
+        (gl.delete_framebuffers)(1, &fbo);
+        (gl.delete_textures)(1, &texture);
+    }
+}
+
+/// Gives the bound texture room for `width × height` RGBA pixels, undefined ones, and smooth scaling.
+///
+/// # Safety
+/// The Core's context is current, with a texture of its own bound and no unpack buffer.
+unsafe fn color_texture(gl: &Gl, (width, height): (u32, u32)) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        (gl.tex_image_2d)(
+            GL_TEXTURE_2D,
+            0,
+            GL_RGBA8,
+            width as GLsizei,
+            height as GLsizei,
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            std::ptr::null(),
+        );
+        for (param, value) in [
+            (GL_TEXTURE_MIN_FILTER, GL_LINEAR),
+            (GL_TEXTURE_MAG_FILTER, GL_LINEAR),
+            (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
+            (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
+        ] {
+            (gl.tex_parameter_i)(GL_TEXTURE_2D, param, value);
+        }
     }
 }
 
@@ -391,25 +624,7 @@ impl Fbo {
         unsafe {
             (gl.gen_textures)(1, &mut fbo.texture);
             (gl.bind_texture)(GL_TEXTURE_2D, fbo.texture);
-            (gl.tex_image_2d)(
-                GL_TEXTURE_2D,
-                0,
-                GL_RGBA8,
-                w,
-                h,
-                0,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                std::ptr::null(),
-            );
-            for (param, value) in [
-                (GL_TEXTURE_MIN_FILTER, GL_LINEAR),
-                (GL_TEXTURE_MAG_FILTER, GL_LINEAR),
-                (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
-                (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
-            ] {
-                (gl.tex_parameter_i)(GL_TEXTURE_2D, param, value);
-            }
+            color_texture(gl, (width, height));
             (gl.bind_texture)(GL_TEXTURE_2D, 0);
             (gl.gen_framebuffers)(1, &mut fbo.fbo);
             (gl.bind_framebuffer)(GL_FRAMEBUFFER, fbo.fbo);
@@ -712,6 +927,24 @@ mod tests {
     ) {
     }
 
+    unsafe extern "C" fn stub_blit_framebuffer(
+        _: GLint,
+        _: GLint,
+        _: GLint,
+        _: GLint,
+        _: GLint,
+        _: GLint,
+        _: GLint,
+        _: GLint,
+        _: u32,
+        _: GLenum,
+    ) {
+    }
+    unsafe extern "C" fn stub_is_enabled(_: GLenum) -> u8 {
+        0
+    }
+    unsafe extern "C" fn stub_enable(_: GLenum) {}
+
     unsafe extern "C" fn count_context_reset() {
         CONTEXT_RESET_CALLS.fetch_add(1, Ordering::SeqCst);
     }
@@ -796,6 +1029,18 @@ mod tests {
                     unsafe extern "C" fn(GLenum, GLint),
                     unsafe extern "C" fn(),
                 >(stub_pixel_store_i)),
+                b"glBlitFramebuffer" => Some(std::mem::transmute::<
+                    unsafe extern "C" fn(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, u32, GLenum),
+                    unsafe extern "C" fn(),
+                >(stub_blit_framebuffer)),
+                b"glIsEnabled" => Some(std::mem::transmute::<
+                    unsafe extern "C" fn(GLenum) -> u8,
+                    unsafe extern "C" fn(),
+                >(stub_is_enabled)),
+                b"glEnable" | b"glDisable" => Some(std::mem::transmute::<
+                    unsafe extern "C" fn(GLenum),
+                    unsafe extern "C" fn(),
+                >(stub_enable)),
                 b"glReadPixels" => Some(std::mem::transmute::<
                     unsafe extern "C" fn(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, *mut c_void),
                     unsafe extern "C" fn(),
@@ -957,7 +1202,7 @@ mod tests {
 
     /// A fake Core on [`Tracking`]'s OpenGL host with a Game loaded; [`CORE_CALLS`] starts empty.
     fn tracked_core(boot_before_unload: bool) -> super::super::Core {
-        use super::super::{Claim, Core, Frame, ffi::Api};
+        use super::super::{Claim, Core, ffi::Api};
 
         FBO_FAIL_AT.store(0, Ordering::SeqCst);
         CURRENT.set("frontend");
@@ -1006,7 +1251,8 @@ mod tests {
             api,
             initialised: true,
             game_loaded: true,
-            video: Frame::default(),
+            video: std::cell::OnceCell::new(),
+            shared: false,
             hw: Some(hw),
             ran: 0,
             duped: false,

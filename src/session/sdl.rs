@@ -27,7 +27,7 @@ use crate::cores::{self, CoreInfo, GlKind, WiiController};
 use crate::ctx::{self, Ctx, Play, Start};
 use crate::launch::{self, FAILED_TITLE};
 use crate::library::db::GameRow;
-use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
+use crate::libretro::{Core, CoreDirs, CoreSetup, GlHost, PortDevice, Stick, Video};
 use crate::screens::behind::{self, Fold};
 use crate::screens::message::Message;
 use crate::screens::pause::{PauseMenu, Request, SlotInfo};
@@ -164,7 +164,7 @@ impl Audio {
 
 /// Where a running Game's new frames go: the [`Gfx`] it is drawn with, or nowhere in tests.
 pub trait GameFrames {
-    fn upload_game_frame(&mut self, frame: &Frame);
+    fn show_game(&mut self, video: Video<'_>);
     /// The window's size in pixels, which the picture is fitted to.
     fn window_size(&self) -> (f32, f32);
     /// A rect in window pixels in the mouse's logical coordinates.
@@ -172,8 +172,15 @@ pub trait GameFrames {
 }
 
 impl GameFrames for Gfx<'_> {
-    fn upload_game_frame(&mut self, frame: &Frame) {
-        Gfx::upload_game_frame(self, frame);
+    fn show_game(&mut self, video: Video<'_>) {
+        match video {
+            Video::Memory(frame) => self.upload_game_frame(frame),
+            Video::Shared {
+                picture,
+                width,
+                height,
+            } => self.show_game_picture(picture, width, height),
+        }
     }
 
     fn window_size(&self) -> (f32, f32) {
@@ -602,18 +609,20 @@ impl Session {
         self.pace.core_frames += u64::from(frames);
         self.pace.secs += dt.max(0.0);
         for _ in 0..frames {
-            let out = self.core.as_mut().expect(NO_CORE).run_frame(&input);
+            let core = self.core.as_mut().expect(NO_CORE);
+            let out = core.run_frame(&input);
+            let size = out.video.size();
             if !out.duped {
-                gfx.upload_game_frame(out.video);
-            }
-            if let Some(border) = &mut self.border {
-                border.observe(out.video);
+                gfx.show_game(out.video);
             }
             if let Some(audio) = &self.audio
                 && let Err(e) = audio.stream.put_data_i16(out.audio)
             {
                 eprintln!("panthalassa: game sound stopped: {e}");
                 self.audio = None;
+            }
+            if let Some(border) = &mut self.border {
+                border.observe(size, || core.frame());
             }
         }
         if let Some(audio) = &self.audio
@@ -685,7 +694,7 @@ impl Session {
         {
             let out = core.run_frame(&Default::default());
             if !out.duped {
-                gfx.upload_game_frame(out.video);
+                gfx.show_game(out.video);
             }
         }
     }
@@ -1136,6 +1145,7 @@ mod tests {
 
     use super::*;
     use crate::app::close;
+    use crate::libretro::Frame;
     use crate::libretro::tests::serial;
     use crate::ui::input::Input;
 
@@ -1631,7 +1641,7 @@ mod tests {
     struct NoPicture;
 
     impl GameFrames for NoPicture {
-        fn upload_game_frame(&mut self, _: &Frame) {}
+        fn show_game(&mut self, _: Video<'_>) {}
 
         fn window_size(&self) -> (f32, f32) {
             (1920.0, 1080.0)

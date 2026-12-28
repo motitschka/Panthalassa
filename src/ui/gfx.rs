@@ -18,7 +18,10 @@ use super::text::{Family, Fonts, Weight};
 use super::theme::Colour;
 use crate::artwork::Picture;
 use crate::libretro;
-use crate::scene::{self, gpu::Stage};
+use crate::scene::{
+    self,
+    gpu::{Stage, opengl_number},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -446,6 +449,9 @@ struct GameTexture<'tc> {
     width: u32,
     height: u32,
     format: libretro::PixelFormat,
+    /// The [`libretro::SharedPicture`] the texture shows, by number: what the Core draws is in it
+    /// without an upload.
+    shared: Option<u64>,
 }
 
 fn sdl_format(format: libretro::PixelFormat) -> sdl3::pixels::PixelFormat {
@@ -679,10 +685,9 @@ impl<'tc> Gfx<'tc> {
         if frame.width == 0 || frame.height == 0 {
             return;
         }
-        let fits = self
-            .game
-            .as_ref()
-            .is_some_and(|g| (g.width, g.height, g.format) == (frame.width, frame.height, frame.format));
+        let fits = self.game.as_ref().is_some_and(|g| {
+            (g.width, g.height, g.format, g.shared) == (frame.width, frame.height, frame.format, None)
+        });
         if !fits {
             self.game = None;
             let texture = match self.creator.create_texture_streaming(
@@ -708,12 +713,46 @@ impl<'tc> Gfx<'tc> {
                 width: frame.width,
                 height: frame.height,
                 format: frame.format,
+                shared: None,
             });
         }
         let game = self.game.as_mut().expect("made above");
         if let Err(e) = game.texture.update(None, &frame.data, frame.pitch) {
             eprintln!("panthalassa: can't upload the game frame: {e}");
         }
+    }
+
+    /// Makes `picture`, `width × height` pixels a Core draws with OpenGL, the game texture: from now on
+    /// it shows whatever the Core draws. Nothing happens if it is already.
+    pub fn show_game_picture(&mut self, picture: &dyn libretro::SharedPicture, width: u32, height: u32) {
+        if self
+            .game
+            .as_ref()
+            .is_some_and(|g| g.shared == Some(picture.number()))
+        {
+            return;
+        }
+        let format = libretro::PixelFormat::Rgba32;
+        let made = self
+            .creator
+            .create_texture_static(sdl_format(format), width, height)
+            .map_err(|e| e.to_string())
+            .and_then(|texture| {
+                set_linear_scaling(&texture);
+                self.gl_context().ok_or("the renderer isn't OpenGL's")?;
+                picture.show_in(opengl_number(&texture)?)?;
+                Ok(texture)
+            });
+        self.game = made
+            .map_err(|e| eprintln!("panthalassa: can't show the Core's picture: {e}"))
+            .ok()
+            .map(|texture| GameTexture {
+                texture,
+                width,
+                height,
+                format,
+                shared: Some(picture.number()),
+            });
     }
 
     /// The window and the OpenGL context of an `opengl` renderer, for a Core's context to sit

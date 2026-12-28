@@ -1,6 +1,6 @@
 //! The OpenGL host for Cores that render with OpenGL: a context of the Core's own on Panthalassa's
-//! window, next to the SDL renderer's. It shares nothing with the renderer's: the Core's frames
-//! are read back and drawn like any other.
+//! window, next to the SDL renderer's. It shares nothing with the renderer's but the Core's finished
+//! picture ([`EglPicture`], ADR 0026).
 
 use std::ffi::c_int;
 
@@ -13,7 +13,8 @@ use sdl3::sys::video::{
 };
 use sdl3::video::Window;
 
-use crate::libretro::{GlHost, GlRequest, HwGetProcAddressFn};
+use super::egl::EglPicture;
+use crate::libretro::{GlHost, GlRequest, HwGetProcAddressFn, SharedPicture};
 
 /// A Core's OpenGL context next to the SDL renderer's, on the same window.
 pub struct SdlGl {
@@ -142,6 +143,14 @@ impl GlHost for SdlGl {
         SDL_GL_GetProcAddress
     }
 
+    fn share(&mut self, texture: u32) -> Result<Box<dyn SharedPicture>, String> {
+        let picture = EglPicture::new(texture)?;
+        self.make_current(self.frontend);
+        let taken = picture.try_out();
+        self.make_current(self.core);
+        taken.map(|()| Box::new(picture) as Box<dyn SharedPicture>)
+    }
+
     fn destroy_context(&mut self) {
         self.make_current(self.frontend);
         if !self.core.is_null() {
@@ -216,7 +225,29 @@ mod real_core_tests {
     #[derive(Clone, Copy)]
     enum Host {
         Sdl,
+        /// The same, but it can't hand pictures over.
+        SdlReadingBack,
         Glx,
+    }
+
+    struct ReadingBack(SdlGl);
+
+    impl GlHost for ReadingBack {
+        fn create_context(&mut self, request: GlRequest) -> Result<(), String> {
+            self.0.create_context(request)
+        }
+        fn make_core_current(&mut self) {
+            self.0.make_core_current();
+        }
+        fn make_frontend_current(&mut self) {
+            self.0.make_frontend_current();
+        }
+        fn loader(&self) -> HwGetProcAddressFn {
+            self.0.loader()
+        }
+        fn destroy_context(&mut self) {
+            self.0.destroy_context();
+        }
     }
 
     /// A Core started through an OpenGL host beside the renderer of a hidden offscreen window.
@@ -275,6 +306,7 @@ mod real_core_tests {
         let window = canvas.window().clone();
         let host: Box<dyn GlHost> = match host {
             Host::Sdl => Box::new(SdlGl::new(window, frontend)),
+            Host::SdlReadingBack => Box::new(ReadingBack(SdlGl::new(window, frontend))),
             Host::Glx => Box::new(GlxGl::open(None, Some((window, frontend))).unwrap()),
         };
 
@@ -379,6 +411,32 @@ mod real_core_tests {
     /// Making Mupen64Plus-Next's context leaves the renderer's vsync on. SDL resets the swap
     /// interval for every new context, and on Wayland that's the whole process's setting: DS
     /// Games played after an N64 Game ran at the screen's present rate, several times too fast.
+    /// A picture handed over on the graphics card has the same pixels, the same way up, as one read
+    /// back from the Core's framebuffer.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_a_picture_handed_over_is_the_one_read_back() {
+        let _serial = serial();
+        let system = TempDir::new().unwrap();
+        let after = |frames: usize, host| {
+            let game = "n64/N64 NICCC (World).n64";
+            let core = "mupen64plus_next_libretro.so";
+            let mut gl = start_on_gl(core, game, system.path(), (640, 480), host);
+            gl.run(frames - 1);
+            let shared = matches!(
+                gl.core.run_frame(&Default::default()).video,
+                crate::libretro::Video::Shared { .. }
+            );
+            (shared, gl.core.frame().clone())
+        };
+        let (shared, handed_over) = after(300, Host::Sdl);
+        assert!(shared, "Mesa on EGL can hand pictures over");
+        let (shared, read_back) = after(300, Host::SdlReadingBack);
+        assert!(!shared);
+        assert_drawn_with_gl(&read_back);
+        assert!(handed_over == read_back, "the pictures differ");
+    }
+
     #[test]
     #[ignore = "needs /home/matei/Panthalassa/.testdata"]
     fn hw_mupen64plus_next_leaves_the_renderers_vsync_on() {
