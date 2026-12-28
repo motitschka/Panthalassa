@@ -521,7 +521,7 @@ fn render<'tc>(
     style: TextStyle,
 ) -> Option<CachedText<'tc>> {
     let face = fonts
-        .face(style.family, style.weight, style.size)
+        .face(style.family, style.weight, style.size, text)
         .map_err(|e| eprintln!("{e}"))
         .ok()?;
     let ascent = face.ascent() as f32;
@@ -1302,7 +1302,7 @@ impl<'tc> Gfx<'tc> {
         let fonts = &mut self.fonts;
         *self.widths.get_or_insert_with(TextKey::new(text, style), || {
             match fonts
-                .face(style.family, style.weight, style.size)
+                .face(style.family, style.weight, style.size, text)
                 .and_then(|face| face.width(text))
             {
                 Ok(w) => w as f32,
@@ -1318,7 +1318,7 @@ impl<'tc> Gfx<'tc> {
     /// The baseline of a line of text in `style` centred, as a browser does it, in a line `h` tall
     /// whose top is at `top`.
     pub fn baseline(&mut self, top: f32, h: f32, style: TextStyle) -> f32 {
-        let (up, down) = match self.fonts.face(style.family, style.weight, style.size) {
+        let (up, down) = match self.fonts.face(style.family, style.weight, style.size, "") {
             Ok(face) => (face.ascent() as f32, face.descent() as f32),
             Err(_) => (style.size as f32, style.size as f32 * 0.25),
         };

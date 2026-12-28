@@ -11,9 +11,11 @@
 //! fontconfig finds for Japanese, so every Display Title stays readable.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::process::Command;
+use std::thread::{self, JoinHandle};
 
 use sdl3::surface::Surface;
 use sdl3::sys::iostream::SDL_IOFromConstMem;
@@ -117,37 +119,77 @@ fn fc_match(pattern: &str) -> Option<(String, FaceSource)> {
     (file.is_file()).then_some((family, FaceSource { file, index }))
 }
 
-/// Finds Adwaita Sans, falling back to the system's sans-serif font, at every weight.
-fn find_faces() -> Result<HashMap<Weight, FaceSource>, String> {
-    let family = match fc_match("Adwaita Sans") {
-        Some((family, _)) if family == "Adwaita Sans" => family,
+/// Finds Adwaita Sans, falling back to the system's sans-serif font.
+fn find_family() -> Result<String, String> {
+    match fc_match("Adwaita Sans") {
+        Some((family, _)) if family == "Adwaita Sans" => Ok(family),
         _ => match fc_match("sans-serif") {
-            Some((family, _)) => family,
-            None => {
-                return Err(
-                    "Panthalassa needs a font: install Adwaita Sans (or any sans-serif font) \
-                                and make sure fontconfig's fc-match is available."
-                        .to_owned(),
-                );
-            }
+            Some((family, _)) => Ok(family),
+            None => Err(
+                "Panthalassa needs a font: install Adwaita Sans (or any sans-serif font) \
+                            and make sure fontconfig's fc-match is available."
+                    .to_owned(),
+            ),
         },
-    };
-    Weight::ALL
-        .into_iter()
-        .map(|w| {
-            let (_, source) = fc_match(&format!("{family}:{}", w.fc_name()))
-                .ok_or_else(|| format!("fc-match found no {} face of {family}", w.fc_name()))?;
-            Ok((w, source))
-        })
-        .collect()
+    }
+}
+
+/// The fonts of this computer the app draws with, by weight.
+struct Found {
+    sources: HashMap<Weight, FaceSource>,
+    /// What draws the characters the built-in fonts lack, best first: the system's font, then one with
+    /// Japanese.
+    fallbacks: HashMap<Weight, Vec<FaceSource>>,
+}
+
+impl Found {
+    /// Asks fontconfig for every weight at once: each answer takes a process about 10 ms.
+    fn find() -> Result<Found, String> {
+        let family = &find_family()?;
+        let asked = |weight: Weight| {
+            let japanese = format!("sans-serif:charset=3042 65e5:lang=ja:{}", weight.fc_name());
+            (
+                fc_match(&format!("{family}:{}", weight.fc_name())),
+                fc_match(&japanese),
+            )
+        };
+        let answers = thread::scope(|scope| {
+            let asking = Weight::ALL.map(|weight| (weight, scope.spawn(move || asked(weight))));
+            asking.map(|(weight, answer)| (weight, answer.join().unwrap_or_default()))
+        });
+        let mut found = Found {
+            sources: HashMap::new(),
+            fallbacks: HashMap::new(),
+        };
+        for (weight, (system, japanese)) in answers {
+            let (_, system) =
+                system.ok_or_else(|| format!("fc-match found no {} face of {family}", weight.fc_name()))?;
+            let mut fallbacks = vec![system.clone()];
+            fallbacks.extend(japanese.map(|(_, source)| source).filter(|j| *j != system));
+            found.sources.insert(weight, system);
+            found.fallbacks.insert(weight, fallbacks);
+        }
+        Ok(found)
+    }
+}
+
+/// The search for this computer's fonts, on a thread of its own: started first thing, it is over by the
+/// time there is a window to draw in.
+pub struct FontSearch(JoinHandle<Result<Found, String>>);
+
+impl FontSearch {
+    pub fn start() -> FontSearch {
+        FontSearch(thread::spawn(Found::find))
+    }
 }
 
 /// An open SDL_ttf face at one size.
 pub struct Face {
     raw: *mut ttf::TTF_Font,
     ascent: i32,
-    /// The faces SDL_ttf takes the characters this one lacks from, open for as long as it is.
-    fallbacks: Vec<Face>,
+    /// The faces SDL_ttf takes the characters this one lacks from, open for as long as it is: `None`
+    /// until there is a text with such a character.
+    fallbacks: Option<Vec<Face>>,
 }
 
 impl Face {
@@ -190,7 +232,7 @@ impl Face {
             Ok(Face {
                 raw,
                 ascent: ttf::TTF_GetFontAscent(raw),
-                fallbacks: Vec::new(),
+                fallbacks: None,
             })
         }
     }
@@ -199,8 +241,15 @@ impl Face {
     fn add_fallback(&mut self, fallback: Face) {
         // SAFETY: both fonts are open. `self` keeps `fallback` open until after its own is closed.
         if unsafe { ttf::TTF_AddFallbackFont(self.raw, fallback.raw) } {
-            self.fallbacks.push(fallback);
+            self.fallbacks.get_or_insert_default().push(fallback);
         }
+    }
+
+    /// Whether this face can draw all of `text` itself.
+    fn has_all(&self, text: &str) -> bool {
+        // SAFETY: the font is open.
+        text.chars()
+            .all(|c| unsafe { ttf::TTF_FontHasGlyph(self.raw, c.into()) })
     }
 
     /// Distance from the top of rendered text to its baseline.
@@ -266,9 +315,7 @@ impl Drop for Face {
 
 /// Every face in use, opened on first use per (family, weight, size).
 pub struct Fonts {
-    sources: HashMap<Weight, FaceSource>,
-    /// Per weight, the fonts that draw what the built-in ones lack.
-    fallbacks: HashMap<Weight, Vec<FaceSource>>,
+    found: Found,
     faces: HashMap<(Family, Weight, u16), Face>,
     // Declared last so SDL_ttf shuts down after the faces close.
     _ttf: Sdl3TtfContext,
@@ -276,55 +323,47 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn new() -> Result<Fonts, String> {
-        let sources = find_faces()?;
+        Fonts::from_search(FontSearch::start())
+    }
+
+    /// Waits for `search` to be over.
+    pub fn from_search(search: FontSearch) -> Result<Fonts, String> {
+        let found = search.0.join().map_err(|_| "the search for fonts failed")??;
         let ttf = sdl3::ttf::init().map_err(|e| format!("Can't start SDL_ttf: {e}"))?;
         Ok(Fonts {
-            sources,
-            fallbacks: HashMap::new(),
+            found,
             faces: HashMap::new(),
             _ttf: ttf,
         })
     }
 
-    pub fn face(&mut self, family: Family, weight: Weight, size: u16) -> Result<&Face, String> {
+    /// The face to draw or measure `text` with.
+    pub fn face(&mut self, family: Family, weight: Weight, size: u16, text: &str) -> Result<&Face, String> {
         // One face, whatever the weight asked for.
         let weight = if family == Family::Rounded {
             Weight::ExtraBold
         } else {
             weight
         };
-        let key = (family, weight, size);
-        if !self.faces.contains_key(&key) {
-            let face = match family.built_in(weight) {
-                None => Face::open(&self.sources[&weight], size as f32)?,
-                Some((ttf, index)) => {
-                    let mut face = Face::open_built_in(ttf, index, size as f32)?;
-                    for source in self.fallbacks(weight) {
-                        // One that can't be opened is left out.
-                        match Face::open(source, size as f32) {
-                            Ok(fallback) => face.add_fallback(fallback),
-                            Err(e) => eprintln!("{e}"),
-                        }
-                    }
-                    face
+        let face = match self.faces.entry((family, weight, size)) {
+            Entry::Occupied(open) => open.into_mut(),
+            Entry::Vacant(place) => place.insert(match family.built_in(weight) {
+                None => Face::open(&self.found.sources[&weight], size as f32)?,
+                Some((ttf, index)) => Face::open_built_in(ttf, index, size as f32)?,
+            }),
+        };
+        // Opening the fallbacks takes far longer than opening a built-in font, and few texts need them.
+        if family != Family::System && face.fallbacks.is_none() && !face.has_all(text) {
+            face.fallbacks = Some(Vec::new());
+            for source in &self.found.fallbacks[&weight] {
+                // One that can't be opened is left out.
+                match Face::open(source, size as f32) {
+                    Ok(fallback) => face.add_fallback(fallback),
+                    Err(e) => eprintln!("{e}"),
                 }
-            };
-            self.faces.insert(key, face);
+            }
         }
-        Ok(&self.faces[&key])
-    }
-
-    /// The fonts that draw the characters the built-in ones lack, best first: the system's, then
-    /// one with Japanese.
-    fn fallbacks(&mut self, weight: Weight) -> &[FaceSource] {
-        let system = &self.sources[&weight];
-        self.fallbacks.entry(weight).or_insert_with(|| {
-            let pattern = format!("sans-serif:charset=3042 65e5:lang=ja:{}", weight.fc_name());
-            let japanese = fc_match(&pattern).map(|(_, source)| source);
-            let mut found = vec![system.clone()];
-            found.extend(japanese.filter(|j| j != system));
-            found
-        })
+        Ok(face)
     }
 }
 
@@ -365,6 +404,19 @@ mod tests {
     }
 
     #[test]
+    fn the_fonts_for_missing_characters_open_with_the_first_text_that_needs_them() {
+        let _serial = crate::libretro::tests::serial();
+        let mut fonts = Fonts::new().unwrap();
+        let mut opened = |text| {
+            let face = fonts.face(Family::Gabarito, Weight::Bold, 24, text).unwrap();
+            face.fallbacks.is_some()
+        };
+        assert!(!opened("Pokémon"));
+        assert!(opened("ポケモン"));
+        assert!(opened("Pokémon"), "and stay open");
+    }
+
+    #[test]
     fn a_character_the_built_in_fonts_lack_is_drawn_by_another_font() {
         let _serial = crate::libretro::tests::serial();
         let mut fonts = Fonts::new().unwrap();
@@ -378,8 +430,8 @@ mod tests {
                 continue;
             }
             for family in [Family::Gabarito, Family::Rounded] {
-                let face = fonts.face(family, Weight::ExtraBold, 48).unwrap();
                 let text = c.to_string();
+                let face = fonts.face(family, Weight::ExtraBold, 48, &text).unwrap();
                 assert!(drawn(face, &text) != drawn(face, "\u{ffff}"), "{c} is the box");
             }
         }

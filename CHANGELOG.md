@@ -9,6 +9,8 @@
 ### Changed
 - **SNES Games need far less of the processor.** The Core's threads sleep between frames instead of waiting at full
   speed: on the owner's computer a Game took a third of one processor core where it took five.
+- **Panthalassa starts about a third faster.** It looks for the computer's fonts and the installed emulators while the
+  window opens.
 
 ## 0.4.0-beta.2 (2026-12-28)
 
