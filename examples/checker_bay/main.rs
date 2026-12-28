@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use panthalassa::scene::gpu::Stage;
+use panthalassa::scene::gpu::{Shapes, Stage};
 use panthalassa::scene::{Scene, Seat};
 use panthalassa::systems::SYSTEMS;
 use panthalassa::ui::gfx::Gfx;
@@ -192,7 +192,7 @@ fn main() -> Result<(), String> {
     let creator = canvas.texture_creator();
     let mut gfx = Gfx::new(canvas, &creator, Fonts::new()?);
     let (window, context) = gfx.gl_context().ok_or("no OpenGL")?;
-    let mut stage = Stage::new(&creator, window, context)?;
+    let mut stage = Stage::new(&creator, window, context, Shapes::build())?;
     for (i, (name, data)) in COVERS.iter().enumerate() {
         let picture = image::load_from_memory(data).map_err(|e| format!("{name}: {e}"))?;
         let picture = picture.to_rgba8();

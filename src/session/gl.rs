@@ -513,10 +513,13 @@ mod real_core_tests {
     /// Draws the scene between the frames of the Core of `gl`: neither changes the other's
     /// picture, and the renderer keeps its context and vsync (ADR 0025).
     fn assert_the_scene_lives_beside(gl: &mut OnGl, frames: usize) {
-        use crate::scene::{Scene, gpu::Stage};
+        use crate::scene::{
+            Scene,
+            gpu::{Shapes, Stage},
+        };
         let creator = gl.canvas.texture_creator();
         let window = gl.canvas.window().clone();
-        let mut stage = Stage::new(&creator, window, gl.frontend).unwrap();
+        let mut stage = Stage::new(&creator, window, gl.frontend, Shapes::build()).unwrap();
         stage.set_cover(0, (1, 1), &[250, 0, 250, 255]).unwrap();
         let picture = Scene::new(vec![vec![0]], false, true).step(0.0);
         let first = show_scene(&mut gl.canvas, &mut stage, &picture);

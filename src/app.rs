@@ -24,6 +24,7 @@ use crate::launch::{Launcher, NeverExits, Processes};
 use crate::library::db::{HomeShelves, Library};
 use crate::library::watch::LibraryWatcher;
 use crate::moved;
+use crate::scene::gpu::Shapes;
 use crate::screens;
 use crate::screens::starting::{Press, Starting};
 use crate::session::input::{self, Mouse, Ports};
@@ -320,6 +321,8 @@ fn interactive(
     fonts: FontSearch,
     emulators: Option<JoinHandle<Emulators>>,
 ) -> Result<(), String> {
+    // Meanwhile, as the fonts: the Minimal design has no scene.
+    let scene = (!ctx.minimal).then(|| thread::spawn(Shapes::build));
     let sdl = sdl3::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
     let gamepads = sdl.gamepad().map_err(|e| e.to_string())?;
@@ -340,6 +343,9 @@ fn interactive(
     }
     let creator = canvas.texture_creator();
     let mut gfx = Gfx::new(canvas, &creator, Fonts::from_search(fonts)?);
+    if let Some(shapes) = scene {
+        gfx.expect_scene(shapes);
+    }
     if let Some(Ok(detected)) = emulators.map(JoinHandle::join) {
         ctx.emulators = detected;
     }

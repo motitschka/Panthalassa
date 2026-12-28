@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::Path;
+use std::thread::JoinHandle;
 
 use sdl3::pixels::{FColor, PixelFormat};
 use sdl3::render::{BlendMode, FPoint, FRect, Texture, TextureCreator, Vertex, VertexIndices, WindowCanvas};
@@ -20,7 +21,7 @@ use crate::artwork::Picture;
 use crate::libretro;
 use crate::scene::{
     self,
-    gpu::{Stage, opengl_number},
+    gpu::{Shapes, Stage, opengl_number},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,7 +326,8 @@ pub struct Gfx<'tc> {
 /// The scene behind the menus, made when a screen first shows it (ADR 0025). Kept here for the same
 /// reason as the running Game's frame.
 enum Backdrop<'tc> {
-    Unused,
+    /// With what it is made from, if that is being built already.
+    Unused(Option<JoinHandle<Shapes>>),
     /// There is no OpenGL (said on stderr), so screens draw something plain.
     Missing,
     Ready {
@@ -615,7 +617,7 @@ impl<'tc> Gfx<'tc> {
     ) -> Gfx<'tc> {
         canvas.set_blend_mode(BlendMode::Blend);
         Gfx {
-            backdrop: Backdrop::Unused,
+            backdrop: Backdrop::Unused(None),
             canvas,
             creator,
             fonts,
@@ -837,13 +839,23 @@ impl<'tc> Gfx<'tc> {
         over_the_window(&mut self.canvas, self.layer, texture);
     }
 
+    /// Makes the scene from `shapes` when a screen first shows it, rather than building them then.
+    pub fn expect_scene(&mut self, shapes: JoinHandle<Shapes>) {
+        if let Backdrop::Unused(early) = &mut self.backdrop {
+            *early = Some(shapes);
+        }
+    }
+
     /// Whether there is a scene to draw ([`Gfx::draw_scene`]): not without OpenGL.
     pub fn has_scene(&mut self) -> bool {
-        if let Backdrop::Unused = self.backdrop {
-            let made = self
-                .gl_context()
-                .ok_or_else(|| "no OpenGL".to_owned())
-                .and_then(|(window, context)| Stage::new(self.creator, window, context));
+        if let Backdrop::Unused(early) = &mut self.backdrop {
+            let early = early.take().and_then(|shapes| shapes.join().ok());
+            let made =
+                self.gl_context()
+                    .ok_or_else(|| "no OpenGL".to_owned())
+                    .and_then(|(window, context)| {
+                        Stage::new(self.creator, window, context, early.unwrap_or_else(Shapes::build))
+                    });
             self.backdrop = match made {
                 Ok(stage) => Backdrop::Ready {
                     stage: Box::new(stage),

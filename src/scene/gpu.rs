@@ -10,7 +10,8 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::ptr;
+use std::panic::resume_unwind;
+use std::{ptr, thread};
 
 use sdl3::pixels::PixelFormat;
 use sdl3::render::{Texture, TextureCreator};
@@ -446,6 +447,24 @@ pub struct Stage<'tc> {
     contexts: Contexts,
 }
 
+/// The shapes and pictures the world is made of. Building them takes no graphics card, only time.
+pub struct Shapes {
+    models: Models,
+    sky: paint::Paint,
+    land: paint::Paint,
+}
+
+impl Shapes {
+    pub fn build() -> Shapes {
+        thread::scope(|scope| {
+            let sky = scope.spawn(paint::sky);
+            let (models, land) = (Models::build(), paint::land());
+            let sky = sky.join().unwrap_or_else(|panic| resume_unwind(panic));
+            Shapes { models, sky, land }
+        })
+    }
+}
+
 impl<'tc> Stage<'tc> {
     /// A stage beside the renderer that `creator` belongs to, whose window and OpenGL context are
     /// `window` and `renderer` (`Gfx::gl_context`).
@@ -453,6 +472,7 @@ impl<'tc> Stage<'tc> {
         creator: &'tc TextureCreator<WindowContext>,
         window: Window,
         renderer: SDL_GLContext,
+        shapes: Shapes,
     ) -> Result<Stage<'tc>, String> {
         let contexts = Contexts::new(window, renderer)?;
         let made = contexts.inside(|| {
@@ -471,9 +491,9 @@ impl<'tc> Stage<'tc> {
                 include_str!("shaders/card.vert"),
                 include_str!("shaders/card.frag"),
             )?;
-            let models = Models::build();
-            let clouds = gl.painted(&paint::sky(), LINEAR);
-            let land = gl.painted(&paint::land(), NEAREST);
+            let models = shapes.models;
+            let clouds = gl.painted(&shapes.sky, LINEAR);
+            let land = gl.painted(&shapes.land, NEAREST);
             let small = Small {
                 colour: gl.texture(NEAREST, NEAREST, CLAMP_TO_EDGE),
                 depth: gl.texture(NEAREST, NEAREST, CLAMP_TO_EDGE),
