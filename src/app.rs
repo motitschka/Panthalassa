@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::path::Path;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use sdl3::event::{Event, WindowEvent};
@@ -23,6 +24,7 @@ use crate::launch::{Launcher, NeverExits, Processes};
 use crate::library::db::{HomeShelves, Library};
 use crate::library::watch::LibraryWatcher;
 use crate::moved;
+use crate::scene::gpu::Shapes;
 use crate::screens;
 use crate::screens::starting::{Press, Starting};
 use crate::session::input::{self, Mouse, Ports};
@@ -35,8 +37,8 @@ use crate::ui::gfx::{Gfx, Layer, WindowMode};
 use crate::ui::grid;
 use crate::ui::hit;
 use crate::ui::input::{Action, ButtonStyle, Input, InputKind, Pointer, TextInput, button_action};
-use crate::ui::nav::{Covers, Flow, Hits, Nav};
-use crate::ui::text::Fonts;
+use crate::ui::nav::{Covers, Flow, Hint, Hits, Nav};
+use crate::ui::text::{FontSearch, Fonts};
 use crate::ui::theme::Colour;
 
 /// The id desktops know Panthalassa's windows by: the Wayland app id and the X11 window class. It is the
@@ -79,6 +81,8 @@ pub fn run(options: Options) -> Result<(), String> {
     if options.config.is_none() && options.data_dir.is_none() && options.screenshot.is_none() {
         bring_old_folders_over()?;
     }
+    // On a thread of its own while the library and the window open.
+    let fonts = FontSearch::start();
     let path = options.config.unwrap_or_else(config::config_path);
     let loaded = config::load(&path);
     let data_dir = options.data_dir.unwrap_or_else(config::data_dir);
@@ -111,7 +115,7 @@ pub fn run(options: Options) -> Result<(), String> {
             }
             // Never starts a process: a launch shows the Playing screen for good.
             let launcher = Launcher::new(Box::new(NeverExits::default()), log_dir);
-            screenshot(nav, ctx, launcher, shot)
+            screenshot(nav, ctx, launcher, shot, fonts)
         }
         None => {
             // Full motion, unless the player asked for less (Settings → Display).
@@ -119,6 +123,7 @@ pub fn run(options: Options) -> Result<(), String> {
                 eprintln!("panthalassa: can't read the motion setting: {e}");
                 false
             });
+            let emulators = has_library.then(|| thread::spawn(Emulators::detect));
             let watcher = has_library.then(|| start_live_library(&mut ctx));
             let setup_root = dirs::home_dir().expect("no home directory").join("Games");
             let nav = screens::start(loaded, &setup_root, &ctx);
@@ -131,7 +136,7 @@ pub fn run(options: Options) -> Result<(), String> {
                 });
                 starts_fullscreen(ctx.window_mode, last)
             };
-            interactive(nav, ctx, watcher, launcher, fullscreen)
+            interactive(nav, ctx, watcher, launcher, fullscreen, fonts, emulators)
         }
     }
 }
@@ -191,11 +196,9 @@ fn start_shot_library(ctx: &mut Ctx, with_artwork: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The interactive start with a library: the emulators detected, Artwork with the key in
-/// `secrets.toml`, and the watcher, which scans every System in the background and then follows the
-/// Games Root.
+/// The interactive start with a library: Artwork with the key in `secrets.toml`, and the watcher,
+/// which scans every System in the background and then follows the Games Root.
 fn start_live_library(ctx: &mut Ctx) -> LibraryWatcher {
-    ctx.emulators = Emulators::detect();
     ctx.artwork = artwork(&ctx.config_path, &ctx.data_dir);
     watch(ctx)
 }
@@ -308,13 +311,18 @@ fn confirm_held(ctx: &Ctx, keys: &sdl3::keyboard::KeyboardState) -> bool {
     on_pad || on_keyboard
 }
 
+/// The window and its loop. `emulators` is being found out, for the first frame.
 fn interactive(
     mut nav: Nav,
     mut ctx: Ctx,
     mut watcher: Option<LibraryWatcher>,
     mut launcher: Launcher,
     mut fullscreen: bool,
+    fonts: FontSearch,
+    emulators: Option<JoinHandle<Emulators>>,
 ) -> Result<(), String> {
+    // Meanwhile, as the fonts: the Minimal design has no scene.
+    let scene = (!ctx.minimal).then(|| thread::spawn(Shapes::build));
     let sdl = sdl3::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
     let gamepads = sdl.gamepad().map_err(|e| e.to_string())?;
@@ -322,7 +330,6 @@ fn interactive(
         .audio()
         .map_err(|e| eprintln!("panthalassa: no sound: {e}"))
         .ok();
-    let fonts = Fonts::new()?;
     // OpenGL, because Cores that need it are hosted beside this renderer. Without it the menus
     // and the Cores that draw in software still work; the others say OpenGL is missing (#43).
     let canvas = canvas(&video, 1600, 900, c"opengl").or_else(|e| {
@@ -335,7 +342,13 @@ fn interactive(
         eprintln!("panthalassa: no vsync ({}); capping at 60 fps", sdl3::get_error());
     }
     let creator = canvas.texture_creator();
-    let mut gfx = Gfx::new(canvas, &creator, fonts);
+    let mut gfx = Gfx::new(canvas, &creator, Fonts::from_search(fonts)?);
+    if let Some(shapes) = scene {
+        gfx.expect_scene(shapes);
+    }
+    if let Some(Ok(detected)) = emulators.map(JoinHandle::join) {
+        ctx.emulators = detected;
+    }
     if fullscreen {
         gfx.set_fullscreen(true);
     }
@@ -429,7 +442,10 @@ fn interactive(
             crate::file_manager::show(&path);
         }
         if let Some(config) = ctx.setup_finished.take() {
-            let started = finish_setup(&mut nav, &mut ctx, config, |ctx| Ok(start_live_library(ctx)))?;
+            let started = finish_setup(&mut nav, &mut ctx, config, |ctx| {
+                ctx.emulators = Emulators::detect();
+                Ok(start_live_library(ctx))
+            })?;
             watcher = Some(started);
         }
         // Settings moved the Games Root: the old watcher stops as the new one replaces it.
@@ -466,7 +482,7 @@ fn interactive(
         hits = draw(&mut gfx, &mut nav, &ctx, &input.view(), &clock());
         gfx.present();
         if !vsync && let Some(left) = FRAME.checked_sub(frame_start.elapsed()) {
-            std::thread::sleep(left);
+            thread::sleep(left);
         }
     }
     ctx.remember_fullscreen(gfx.is_fullscreen());
@@ -557,6 +573,11 @@ fn shot_inputs(
             esc |= i == Input::Action(Action::Back);
             continue;
         }
+        // As in `feed`: a press on the start screen only goes on from there.
+        if ctx.behind.is_start_screen() {
+            ctx.behind.skip_opening();
+            continue;
+        }
         match i {
             Input::Action(_) => view.kind = InputKind::Controller,
             Input::Text(_) => view.kind = InputKind::Keyboard,
@@ -577,7 +598,13 @@ fn shot_inputs(
     Ok(StepDone { quit: false, esc })
 }
 
-fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screenshot) -> Result<(), String> {
+fn screenshot(
+    mut nav: Nav,
+    mut ctx: Ctx,
+    mut launcher: Launcher,
+    shot: Screenshot,
+    fonts: FontSearch,
+) -> Result<(), String> {
     sdl3::hint::set("SDL_VIDEO_DRIVER", "offscreen");
     sdl3::hint::set("SDL_AUDIO_DRIVER", "dummy");
     let sdl = sdl3::init().map_err(|e| e.to_string())?;
@@ -586,14 +613,13 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
         .audio()
         .map_err(|e| eprintln!("panthalassa: no sound: {e}"))
         .ok();
-    let fonts = Fonts::new()?;
     let (w, h) = shot.size;
     let canvas = canvas(&video, w, h, c"opengl").or_else(|e| {
         eprintln!("panthalassa: {e}; using the software renderer for the screenshot");
         canvas(&video, w, h, c"software")
     })?;
     let creator = canvas.texture_creator();
-    let mut gfx = Gfx::new(canvas, &creator, fonts);
+    let mut gfx = Gfx::new(canvas, &creator, Fonts::from_search(fonts)?);
 
     let mut view = View {
         kind: InputKind::Controller,
@@ -698,7 +724,7 @@ fn draw_settled(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &mut Ctx, view: &View, cl
     let mut drawn = Instant::now();
     let deadline = drawn + Duration::from_secs(60);
     while ctx.artwork.busy() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(1));
+        thread::sleep(Duration::from_millis(1));
         ctx.artwork.poll(&ctx.library);
         // Drawing again may ask for more, which the loop then waits for too. It also draws a frame's
         // worth of time apart while waiting, as the interactive loop would: Artwork drops queued work
@@ -777,6 +803,12 @@ fn draw_under(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &
         _ => nav.base().draw(gfx, ctx),
     }
     ctx.behind.draw_credit(gfx);
+    if ctx.behind.is_start_screen() {
+        // Any press goes on, so a click needs no place of its own.
+        const ON: [Hint; 1] = [Hint::new(&[Action::Confirm], "Home")];
+        let look = ctx.behind.look();
+        bay::hintbar(gfx, &ON, view.kind, ctx.button_style, None, look);
+    }
     if ctx.behind.is_opening() {
         return Hits::default();
     }
@@ -1652,6 +1684,39 @@ mod tests {
         }
     }
 
+    /// Esc on Home leads to the start screen, and the next press only back to Home: holding the key down
+    /// doesn't, and Esc there doesn't start it over.
+    #[test]
+    fn esc_goes_from_home_to_the_start_screen_and_the_next_press_goes_back() {
+        use crate::ui::lcd::{Icon, Lcd};
+
+        let mut ctx = Ctx::empty();
+        ctx.animate = true;
+        let mut nav = Nav::single(Box::new(screens::home::Home::new(ctx.behind.clone())));
+        let mut controls = Controls::new(InputKind::Keyboard);
+        let mut press = |ctx: &mut Ctx, repeat| {
+            let key = ControlEvent::KeyDown {
+                key: Keycode::Escape,
+                repeat,
+                ctrl: false,
+                shift: false,
+            };
+            let feeds = [Feed::Control(0, key)];
+            let hits = Hits::default();
+            let flow = feed(&mut controls, feeds, &mut nav, &hits, ctx, String::new, |_, _| {});
+            assert_eq!((flow, nav.depth()), (Flow::Continue, 1));
+            let folder = screens::behind::Shown::Lcd(Lcd::icon(Icon::Folder, "", ""));
+            ctx.behind.desk(ctx, &folder, (0.0, 0.0));
+            ctx.behind.is_start_screen()
+        };
+        assert!(!press(&mut ctx, true), "a key held since before");
+        for _ in 0..2 {
+            assert!(press(&mut ctx, false));
+            assert!(press(&mut ctx, true), "still held");
+            assert!(!press(&mut ctx, false));
+        }
+    }
+
     /// While a Game starts, a press is for the start and no screen gets it: Back stops it, anything else
     /// makes it load at once.
     #[test]
@@ -1862,7 +1927,7 @@ mod tests {
             screen: None,
             size: (1920, 1080),
         };
-        screenshot(nav, ctx, launcher, shot).unwrap_or_else(|e| panic!("{e}"));
+        screenshot(nav, ctx, launcher, shot, FontSearch::start()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             *log.borrow(),
             [Input::Text(TextInput::Char('a'))],

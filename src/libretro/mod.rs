@@ -11,11 +11,13 @@ mod callbacks;
 mod fake;
 mod ffi;
 mod hw;
+pub mod openmp;
 mod park;
 #[cfg(test)]
 pub(crate) mod tests;
 mod window;
 
+use std::cell::OnceCell;
 use std::ffi::{CString, c_int, c_uint};
 use std::fmt;
 use std::marker::PhantomData;
@@ -31,7 +33,7 @@ use ffi::{Api, RetroGameGeometry, RetroGameInfo, RetroSystemAvInfo, RetroSystemI
 pub use ffi::{HwGetProcAddressFn, ProcAddress};
 use hw::Hw;
 pub(crate) use hw::gl_functions;
-pub use hw::{GlHost, GlRequest};
+pub use hw::{GlHost, GlRequest, SharedPicture};
 #[cfg(test)]
 pub(crate) use park::threads;
 
@@ -275,11 +277,33 @@ impl Frame {
     }
 }
 
+/// The last picture a Core showed, where it is.
+#[derive(Clone, Copy)]
+pub enum Video<'a> {
+    /// In memory; empty until the Core's first.
+    Memory(&'a Frame),
+    /// On the graphics card, as the Core drew it with OpenGL.
+    Shared {
+        picture: &'a dyn SharedPicture,
+        width: u32,
+        height: u32,
+    },
+}
+
+impl Video<'_> {
+    /// Its width and height in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        match *self {
+            Video::Memory(frame) => (frame.width, frame.height),
+            Video::Shared { width, height, .. } => (width, height),
+        }
+    }
+}
+
 /// What one [`Core::run_frame`] produced.
-#[derive(Debug)]
 pub struct FrameOutput<'a> {
-    /// The last frame the Core showed; empty until its first.
-    pub video: &'a Frame,
+    /// The last picture; its pixels are [`Core::frame`]'s.
+    pub video: Video<'a>,
     /// The Core showed no new frame this run, so `video` is the previous one.
     pub duped: bool,
     /// Interleaved stereo samples (left, right, left, …) produced during this run.
@@ -406,7 +430,10 @@ pub struct Core {
     /// `retro_init` ran and `retro_deinit` hasn't.
     initialised: bool,
     game_loaded: bool,
-    video: Frame,
+    /// The last picture's pixels. Those of one on the graphics card are read when first asked for.
+    video: OnceCell<Frame>,
+    /// The last picture is the one `hw` shares with the frontend.
+    shared: bool,
     /// The Core's OpenGL rendering, when it asked for it.
     hw: Option<Hw>,
     /// How often `retro_run` has run, up to [`BOOT_FRAMES`].
@@ -523,7 +550,8 @@ impl Core {
             api,
             initialised: true,
             game_loaded: false,
-            video: Frame::default(),
+            video: OnceCell::new(),
+            shared: false,
             hw: None,
             ran: 0,
             duped: false,
@@ -610,12 +638,15 @@ impl Core {
     pub fn run_frame(&mut self, input: &InputState) -> FrameOutput<'_> {
         callbacks::shared(|s| s.input = *input);
         // SAFETY: the Core is loaded with a Game and its callbacks' state is installed; a Core
-        // rendering with OpenGL runs with its context current, and its frame is read back.
+        // rendering with OpenGL runs with its context current, which `hw` sees to.
         let run = || unsafe { (self.api.run)() };
-        match &mut self.hw {
+        let shared = match &mut self.hw {
             Some(hw) => hw.run(run),
-            None => run(),
-        }
+            None => {
+                run();
+                false
+            }
+        };
         self.ran = BOOT_FRAMES.min(self.ran + 1);
         let timing = self.reread_timing.then(|| {
             let mut av = RetroSystemAvInfo::default();
@@ -629,16 +660,22 @@ impl Core {
             }
             self.duped = !s.fresh;
             if s.fresh {
-                std::mem::swap(&mut self.video, &mut s.frame);
                 s.fresh = false;
+                self.shared = shared;
+                let last = self.video.take();
+                if !shared {
+                    let frame = std::mem::replace(&mut s.frame, last.unwrap_or_default());
+                    self.video = OnceCell::from(frame);
+                }
             }
         });
         // Everything sent since the last frame, including audio a Core sent from its own thread
         // between frames (Dolphin's CPU thread); the shared buffer starts over empty.
         self.audio.clear();
         callbacks::shared(|s| std::mem::swap(&mut self.audio, &mut s.audio));
+        let shared = self.hw.as_ref().filter(|_| self.shared).and_then(Hw::shared);
         FrameOutput {
-            video: &self.video,
+            video: shared.unwrap_or_else(|| Video::Memory(self.frame())),
             duped: self.duped,
             audio: &self.audio,
         }
@@ -662,9 +699,13 @@ impl Core {
         callbacks::shared(|s| s.queries.clone()).unwrap_or_default()
     }
 
-    /// The last video frame the Core produced.
+    /// The pixels of the last picture the Core showed; empty until its first. Reading a picture back
+    /// from the graphics card waits until it is drawn: don't ask every frame.
     pub fn frame(&self) -> &Frame {
-        &self.video
+        self.video.get_or_init(|| match &self.hw {
+            Some(hw) if self.shared => hw.pixels(),
+            _ => Frame::default(),
+        })
     }
 
     /// Calls into the Core outside `retro_run`: a Core rendering with OpenGL gets its context
@@ -685,7 +726,7 @@ impl Core {
             return;
         }
         self.run_frame(&InputState::default());
-        (self.video, self.duped) = (Frame::default(), false);
+        (self.video, self.shared, self.duped) = (OnceCell::new(), false, false);
         self.audio.clear();
     }
 
@@ -759,7 +800,7 @@ impl Core {
         let until = std::time::Instant::now() + BOOT_TIME;
         while self.ran < BOOT_FRAMES
             && !self.duped
-            && self.video.is_black()
+            && self.frame().is_black()
             && std::time::Instant::now() < until
         {
             self.run_frame(&InputState::default());

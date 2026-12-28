@@ -165,9 +165,9 @@ struct Candidate {
 }
 
 impl BorderCut {
-    /// Follows the Core's latest frame, run or duplicated.
-    pub fn observe(&mut self, frame: &Frame) {
-        let size = (frame.width, frame.height);
+    /// Follows the Core's latest frame, run or duplicated, of `size`. `frame` gets its pixels, which
+    /// only every [`SAMPLE_EVERY`]th is asked for.
+    pub fn observe<'a>(&mut self, size: (u32, u32), frame: impl FnOnce() -> &'a Frame) {
         if size != self.size {
             self.resize(size);
         }
@@ -175,7 +175,7 @@ impl BorderCut {
         if !self.frames.is_multiple_of(SAMPLE_EVERY) {
             return;
         }
-        let Some(area) = content(frame) else { return };
+        let Some(area) = content(frame()) else { return };
         // A cut held to the limit on both sides of an axis is only what the Core drew in the middle
         // (a logo, some text), not a border: it would be the same every time.
         let (most_x, most_y) = (size.0 / MOST, size.1 / MOST);
@@ -396,7 +396,7 @@ mod tests {
 
     fn run(cut: &mut BorderCut, frame: &Frame, frames: u64) {
         for _ in 0..frames {
-            cut.observe(frame);
+            cut.observe((frame.width, frame.height), || frame);
         }
     }
 
@@ -611,9 +611,11 @@ mod tests {
             w: 1140,
             h: 854,
         };
-        cut.observe(&framed(PixelFormat::Rgba32, (1280, 960), doubled, 128, 0));
+        let frame = framed(PixelFormat::Rgba32, (1280, 960), doubled, 128, 0);
+        cut.observe((1280, 960), || &frame);
         assert_eq!(cut.part(), doubled.part((1280, 960)), "scaled");
-        cut.observe(&framed(PixelFormat::Rgba32, (640, 240), BANJO, 128, 0));
+        let frame = framed(PixelFormat::Rgba32, (640, 240), BANJO, 128, 0);
+        cut.observe((640, 240), || &frame);
         assert_eq!(cut.part(), WHOLE_FRAME, "another shape");
     }
 

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::Path;
+use std::thread::JoinHandle;
 
 use sdl3::pixels::{FColor, PixelFormat};
 use sdl3::render::{BlendMode, FPoint, FRect, Texture, TextureCreator, Vertex, VertexIndices, WindowCanvas};
@@ -18,7 +19,10 @@ use super::text::{Family, Fonts, Weight};
 use super::theme::Colour;
 use crate::artwork::Picture;
 use crate::libretro;
-use crate::scene::{self, gpu::Stage};
+use crate::scene::{
+    self,
+    gpu::{Shapes, Stage, opengl_number},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -322,7 +326,8 @@ pub struct Gfx<'tc> {
 /// The scene behind the menus, made when a screen first shows it (ADR 0025). Kept here for the same
 /// reason as the running Game's frame.
 enum Backdrop<'tc> {
-    Unused,
+    /// With what it is made from, if that is being built already.
+    Unused(Option<JoinHandle<Shapes>>),
     /// There is no OpenGL (said on stderr), so screens draw something plain.
     Missing,
     Ready {
@@ -446,6 +451,9 @@ struct GameTexture<'tc> {
     width: u32,
     height: u32,
     format: libretro::PixelFormat,
+    /// The [`libretro::SharedPicture`] the texture shows, by number: what the Core draws is in it
+    /// without an upload.
+    shared: Option<u64>,
 }
 
 fn sdl_format(format: libretro::PixelFormat) -> sdl3::pixels::PixelFormat {
@@ -521,7 +529,7 @@ fn render<'tc>(
     style: TextStyle,
 ) -> Option<CachedText<'tc>> {
     let face = fonts
-        .face(style.family, style.weight, style.size)
+        .face(style.family, style.weight, style.size, text)
         .map_err(|e| eprintln!("{e}"))
         .ok()?;
     let ascent = face.ascent() as f32;
@@ -609,7 +617,7 @@ impl<'tc> Gfx<'tc> {
     ) -> Gfx<'tc> {
         canvas.set_blend_mode(BlendMode::Blend);
         Gfx {
-            backdrop: Backdrop::Unused,
+            backdrop: Backdrop::Unused(None),
             canvas,
             creator,
             fonts,
@@ -679,10 +687,9 @@ impl<'tc> Gfx<'tc> {
         if frame.width == 0 || frame.height == 0 {
             return;
         }
-        let fits = self
-            .game
-            .as_ref()
-            .is_some_and(|g| (g.width, g.height, g.format) == (frame.width, frame.height, frame.format));
+        let fits = self.game.as_ref().is_some_and(|g| {
+            (g.width, g.height, g.format, g.shared) == (frame.width, frame.height, frame.format, None)
+        });
         if !fits {
             self.game = None;
             let texture = match self.creator.create_texture_streaming(
@@ -708,12 +715,46 @@ impl<'tc> Gfx<'tc> {
                 width: frame.width,
                 height: frame.height,
                 format: frame.format,
+                shared: None,
             });
         }
         let game = self.game.as_mut().expect("made above");
         if let Err(e) = game.texture.update(None, &frame.data, frame.pitch) {
             eprintln!("panthalassa: can't upload the game frame: {e}");
         }
+    }
+
+    /// Makes `picture`, `width × height` pixels a Core draws with OpenGL, the game texture: from now on
+    /// it shows whatever the Core draws. Nothing happens if it is already.
+    pub fn show_game_picture(&mut self, picture: &dyn libretro::SharedPicture, width: u32, height: u32) {
+        if self
+            .game
+            .as_ref()
+            .is_some_and(|g| g.shared == Some(picture.number()))
+        {
+            return;
+        }
+        let format = libretro::PixelFormat::Rgba32;
+        let made = self
+            .creator
+            .create_texture_static(sdl_format(format), width, height)
+            .map_err(|e| e.to_string())
+            .and_then(|texture| {
+                set_linear_scaling(&texture);
+                self.gl_context().ok_or("the renderer isn't OpenGL's")?;
+                picture.show_in(opengl_number(&texture)?)?;
+                Ok(texture)
+            });
+        self.game = made
+            .map_err(|e| eprintln!("panthalassa: can't show the Core's picture: {e}"))
+            .ok()
+            .map(|texture| GameTexture {
+                texture,
+                width,
+                height,
+                format,
+                shared: Some(picture.number()),
+            });
     }
 
     /// The window and the OpenGL context of an `opengl` renderer, for a Core's context to sit
@@ -798,13 +839,23 @@ impl<'tc> Gfx<'tc> {
         over_the_window(&mut self.canvas, self.layer, texture);
     }
 
+    /// Makes the scene from `shapes` when a screen first shows it, rather than building them then.
+    pub fn expect_scene(&mut self, shapes: JoinHandle<Shapes>) {
+        if let Backdrop::Unused(early) = &mut self.backdrop {
+            *early = Some(shapes);
+        }
+    }
+
     /// Whether there is a scene to draw ([`Gfx::draw_scene`]): not without OpenGL.
     pub fn has_scene(&mut self) -> bool {
-        if let Backdrop::Unused = self.backdrop {
-            let made = self
-                .gl_context()
-                .ok_or_else(|| "no OpenGL".to_owned())
-                .and_then(|(window, context)| Stage::new(self.creator, window, context));
+        if let Backdrop::Unused(early) = &mut self.backdrop {
+            let early = early.take().and_then(|shapes| shapes.join().ok());
+            let made =
+                self.gl_context()
+                    .ok_or_else(|| "no OpenGL".to_owned())
+                    .and_then(|(window, context)| {
+                        Stage::new(self.creator, window, context, early.unwrap_or_else(Shapes::build))
+                    });
             self.backdrop = match made {
                 Ok(stage) => Backdrop::Ready {
                     stage: Box::new(stage),
@@ -1302,7 +1353,7 @@ impl<'tc> Gfx<'tc> {
         let fonts = &mut self.fonts;
         *self.widths.get_or_insert_with(TextKey::new(text, style), || {
             match fonts
-                .face(style.family, style.weight, style.size)
+                .face(style.family, style.weight, style.size, text)
                 .and_then(|face| face.width(text))
             {
                 Ok(w) => w as f32,
@@ -1318,7 +1369,7 @@ impl<'tc> Gfx<'tc> {
     /// The baseline of a line of text in `style` centred, as a browser does it, in a line `h` tall
     /// whose top is at `top`.
     pub fn baseline(&mut self, top: f32, h: f32, style: TextStyle) -> f32 {
-        let (up, down) = match self.fonts.face(style.family, style.weight, style.size) {
+        let (up, down) = match self.fonts.face(style.family, style.weight, style.size, "") {
             Ok(face) => (face.ascent() as f32, face.descent() as f32),
             Err(_) => (style.size as f32, style.size as f32 * 0.25),
         };

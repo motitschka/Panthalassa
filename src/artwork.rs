@@ -3,8 +3,8 @@
 //! (NFR-3).
 //!
 //! Screens ask for a Game's Artwork while drawing. The first ask queues the work and answers
-//! [`Art::Loading`]; later asks answer from memory. Two background threads do the work: one reads
-//! cached files, the other talks to SteamGridDB one request at a time, at most four a second.
+//! [`Art::Loading`]; later asks answer from memory. Background threads do the work: a few read
+//! cached files, one talks to SteamGridDB one request at a time, at most four a second.
 //! [`Artwork::poll`], once a frame, collects their results and records what was found in the library
 //! (FR-LIB-7), so a restart with everything cached makes no network requests at all (FR-ART-4).
 //!
@@ -29,9 +29,9 @@ use std::fmt;
 use std::io::{Cursor, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -66,8 +66,11 @@ const MEMORY_BUDGET: usize = 256 * 1024 * 1024;
 const STALE_POLLS: u64 = 60;
 /// A cap on queued network jobs. Beyond it, the least recently asked for is dropped.
 const MAX_QUEUED_NET: usize = 64;
-/// How many cached files the disk worker is given at once.
+/// How many cached files the disk workers are given at once.
 const DISK_IN_FLIGHT: usize = 8;
+/// The most threads that read cached files. Decoding a cover keeps a processor core busy for a few
+/// milliseconds, and a page of a grid has dozens.
+const MAX_DISK_WORKERS: usize = 4;
 /// The least time between the starts of two requests to SteamGridDB.
 const REQUEST_GAP: Duration = Duration::from_millis(250);
 /// How many requests in a row that can't connect stop every further request this run.
@@ -1270,7 +1273,7 @@ struct Workers {
 }
 
 impl Workers {
-    /// Starts the two worker threads. They are detached and end once the `Artwork` is dropped and
+    /// Starts the worker threads. They are detached and end once the `Artwork` is dropped and
     /// their current job is done. [`Artwork::poll`] gives them only a few jobs at a time.
     fn spawn(
         dir: PathBuf,
@@ -1285,19 +1288,27 @@ impl Workers {
         let (done_tx, net_done) = mpsc::channel();
         let (disk, disk_rx) = mpsc::channel::<DiskJob>();
         let (net, net_rx) = mpsc::channel::<NetJob>();
-        thread::spawn(move || {
-            for job in disk_rx {
-                let fallback = Done::Art {
-                    key: job.key.clone(),
-                    job: job.job,
-                    outcome: Outcome::Failed,
-                };
-                let done = panic::catch_unwind(AssertUnwindSafe(|| job.run())).unwrap_or(fallback);
-                if disk_tx.send(done).is_err() {
-                    break;
+        let disk_rx = Arc::new(Mutex::new(disk_rx));
+        // Half the processor's cores, so the menus stay smooth on a small one.
+        let cores = thread::available_parallelism().map_or(1, |n| n.get());
+        for _ in 0..(cores / 2).clamp(1, MAX_DISK_WORKERS) {
+            let (jobs, disk_tx) = (Arc::clone(&disk_rx), disk_tx.clone());
+            // The lock is held while waiting for a job, not while doing it.
+            let next = move || jobs.lock().ok()?.recv().ok();
+            thread::spawn(move || {
+                while let Some(job) = next() {
+                    let fallback = Done::Art {
+                        key: job.key.clone(),
+                        job: job.job,
+                        outcome: Outcome::Failed,
+                    };
+                    let done = panic::catch_unwind(AssertUnwindSafe(|| job.run())).unwrap_or(fallback);
+                    if disk_tx.send(done).is_err() {
+                        break;
+                    }
                 }
-            }
-        });
+            });
+        }
         thread::spawn(move || {
             let mut worker = Net {
                 dir,

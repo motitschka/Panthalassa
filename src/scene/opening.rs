@@ -1,6 +1,9 @@
 //! The opening: the island comes up out of the water, the shark lands on it, the fins of the app's
 //! name rise and its letters pop up between them. Then the name flies off and Home comes.
 //!
+//! It is also the start screen that Back on Home leads to: then the shark is there already, and the
+//! name stays until the player goes on.
+//!
 //! [`Opening`] knows only when what happens; the [`Scene`](super::Scene) does it.
 
 use super::math::*;
@@ -31,6 +34,9 @@ const SHOWS: f32 = 3.3;
 const HOPS: f32 = 3.8;
 /// How long the name takes to fly off.
 const LEAVES_FOR: f32 = 0.33;
+
+/// Where the start screen waits: all of the name and the credit is there, and nothing goes yet.
+const WAITS: f32 = 3.0;
 
 /// When the credit is there.
 const CREDIT: (f32, f32) = (1.75, 3.1);
@@ -63,12 +69,35 @@ pub struct Opening {
     t: f32,
     /// When the player skipped the rest.
     skipped: Option<f32>,
+    /// It is the start screen, which doesn't go on by itself.
+    waits: bool,
+    /// For how many seconds it has waited.
+    waited: f32,
 }
 
 impl Opening {
+    /// The start screen, with the shark on its island already.
+    pub fn start_screen() -> Opening {
+        Opening {
+            t: LANDS,
+            waits: true,
+            ..Opening::default()
+        }
+    }
+
+    /// Whether it is the start screen and the player hasn't gone on yet.
+    pub fn is_start_screen(&self) -> bool {
+        self.waits && self.skipped.is_none()
+    }
+
     /// Moves on by `dt` seconds; returns what happens in them.
     pub fn step(&mut self, dt: f32) -> impl Iterator<Item = Cue> + use<> {
-        let (from, to) = (self.t, self.t + dt);
+        let (from, mut to) = (self.t, self.t + dt);
+        if self.is_start_screen() && to > WAITS {
+            // Reduced motion steps right to the end.
+            self.waited += if dt.is_finite() { to - WAITS } else { 0.0 };
+            to = WAITS;
+        }
         self.t = to;
         // All that was still to come has happened when it was skipped.
         let skipped = self.skipped.is_some();
@@ -182,7 +211,7 @@ impl Opening {
             // A fin rises, a letter turns up from below.
             let (up, turn) = if is_fin { (-160.0, 0.0) } else { (40.0, 1.6) };
             let x = (left + wordmark::width(ch) / 2.0 - whole / 2.0) * pixel;
-            let y = Y - gone * gone * UP - (1.0 - k) * up + (self.t * 5.0 + n).sin() * 5.0;
+            let y = Y - gone * gone * UP - (1.0 - k) * up + ((self.t + self.waited) * 5.0 + n).sin() * 5.0;
             let at = mm([
                 *camera,
                 on_design(960.0 + x, y, AWAY),
@@ -232,6 +261,25 @@ mod tests {
             assert_eq!((opening.height(), opening.sunk()), (0.0, 0.0));
             assert_eq!(play(&mut opening), [], "nothing happens twice");
             assert!(opening.t < after + 0.4, "over soon: {}", opening.t);
+        }
+    }
+
+    /// The start screen has all of its words and stays, until it is skipped like the opening.
+    #[test]
+    fn the_start_screen_waits_for_the_player() {
+        for dt in [1.0 / 60.0, f32::INFINITY] {
+            let mut start = Opening::start_screen();
+            let mut cues = Vec::new();
+            for _ in 0..60 * 60 {
+                cues.extend(start.step(dt));
+                assert!(start.is_start_screen() && start.hides_home() && start.has_landed());
+                assert_eq!((start.height(), start.sunk()), (0.0, 0.0));
+            }
+            assert_eq!(cues, [Cue::Greet, Cue::Wave]);
+            assert_eq!(start.credit().0, 1.0);
+            assert_eq!(start.skip().collect::<Vec<_>>(), [Cue::Turn, Cue::Show, Cue::Hop]);
+            assert!(!start.is_start_screen() && !start.hides_home());
+            assert_eq!(play(&mut start), [], "nothing happens twice");
         }
     }
 

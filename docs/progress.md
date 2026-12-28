@@ -134,7 +134,8 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   - Saves and states: In-game Saves and states mirror the Game's subfolder under
     `saves/<system>/` and `states/<system>/`. Pausing stops Playtime.
 - **OpenGL Cores:** each Core gets its own GL context; frames are read back with `glReadPixels` and
-  drawn like software frames (no texture sharing). PPSSPP uses a GLX context on XWayland
+  drawn like software frames (no texture sharing; since ADR 0026 only where the picture can't stay on
+  the graphics card). PPSSPP uses a GLX context on XWayland
   (`session/glx.rs`), because its `glewInit()` fails on EGL, which SDL uses on Wayland. Without an
   X display, PSP shows a message instead. Read-back frames are drawn ignoring alpha (PPSSPP leaves
   it at 0).

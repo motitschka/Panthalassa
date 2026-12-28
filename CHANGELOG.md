@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Esc leads back to the start screen.** On Home, Esc (or the back button) shows the shark under Panthalassa's name
+  again, until you press anything. The Minimal design has no start screen.
+
+### Changed
+- **SNES Games need far less of the processor.** The Core's threads sleep between frames instead of waiting at full
+  speed: on the owner's computer a Game took a third of one processor core where it took five.
+- **Panthalassa starts more than a third faster.** It looks for the computer's fonts and the installed emulators, and
+  builds the islands, while the window opens.
+- **Covers appear about twice as fast** when you open a System or scroll: several are read from the disk at once.
+- **Games that draw with OpenGL need less time per frame,** most of all GameCube and Wii (a third less on the owner's
+  computer), then N64 and 3DS. Their picture stays on the graphics card on its way to the screen. This needs Wayland and
+  a Mesa driver (AMD, Intel); elsewhere, and for PSP, nothing changes.
+
 ## 0.4.0-beta.2 (2026-12-28)
 
 The Minimal design gets the shark, is easier to read, and is what new players see first.
