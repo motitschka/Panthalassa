@@ -1,8 +1,10 @@
 use std::process::ExitCode;
 
-use panthalassa::{app, cli};
+use panthalassa::{app, cli, libretro};
 
 fn main() -> ExitCode {
+    // SAFETY: nothing has started a thread yet.
+    unsafe { libretro::openmp::let_threads_sleep() };
     let options = match cli::parse(std::env::args().skip(1)) {
         Ok(options) => options,
         Err(e) => {

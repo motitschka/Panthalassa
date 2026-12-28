@@ -6,6 +6,10 @@
 - **Esc leads back to the start screen.** On Home, Esc (or the back button) shows the shark under Panthalassa's name
   again, until you press anything. The Minimal design has no start screen.
 
+### Changed
+- **SNES Games need far less of the processor.** The Core's threads sleep between frames instead of waiting at full
+  speed: on the owner's computer a Game took a third of one processor core where it took five.
+
 ## 0.4.0-beta.2 (2026-12-28)
 
 The Minimal design gets the shark, is easier to read, and is what new players see first.

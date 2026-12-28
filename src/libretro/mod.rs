@@ -11,6 +11,7 @@ mod callbacks;
 mod fake;
 mod ffi;
 mod hw;
+pub mod openmp;
 mod park;
 #[cfg(test)]
 pub(crate) mod tests;

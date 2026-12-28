@@ -19,6 +19,7 @@ use crate::cores::{self, BiosRule};
 use crate::ctx::{Ctx, Play};
 use crate::emulators::{self, Emulator, PATH};
 use crate::library::db::GameRow;
+use crate::libretro::openmp;
 use crate::screens::download_core::DownloadCore;
 use crate::screens::home::tilde;
 use crate::screens::message::Message;
@@ -268,7 +269,8 @@ pub fn spawn_process(argv: &[OsString], log: &Path) -> io::Result<Receiver<Exite
         let _ = writeln!(f, "panthalassa: {}", line.join(" "));
     }
     let stdout = file.as_ref().and_then(|f| f.try_clone().ok());
-    let mut child = Command::new(&argv[0])
+    let mut command = Command::new(&argv[0]);
+    let mut child = openmp::keep_from(&mut command)
         .args(&argv[1..])
         .stdin(Stdio::null())
         .stdout(stdout.map_or_else(Stdio::null, Stdio::from))
