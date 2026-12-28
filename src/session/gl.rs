@@ -408,9 +408,6 @@ mod real_core_tests {
         assert_drawn_with_gl(&frame);
     }
 
-    /// Making Mupen64Plus-Next's context leaves the renderer's vsync on. SDL resets the swap
-    /// interval for every new context, and on Wayland that's the whole process's setting: DS
-    /// Games played after an N64 Game ran at the screen's present rate, several times too fast.
     /// A picture handed over on the graphics card has the same pixels, the same way up, as one read
     /// back from the Core's framebuffer.
     #[test]
@@ -437,6 +434,9 @@ mod real_core_tests {
         assert!(handed_over == read_back, "the pictures differ");
     }
 
+    /// Making Mupen64Plus-Next's context leaves the renderer's vsync on. SDL resets the swap
+    /// interval for every new context, and on Wayland that's the whole process's setting: DS
+    /// Games played after an N64 Game ran at the screen's present rate, several times too fast.
     #[test]
     #[ignore = "needs /home/matei/Panthalassa/.testdata"]
     fn hw_mupen64plus_next_leaves_the_renderers_vsync_on() {

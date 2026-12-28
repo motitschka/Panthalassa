@@ -6,6 +6,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::libretro::openmp;
+
 /// `path` as a `file://` URI, every byte but unreserved ones and `/` percent-encoded.
 pub fn file_uri(path: &Path) -> String {
     let mut uri = String::from("file://");
@@ -21,7 +23,8 @@ pub fn file_uri(path: &Path) -> String {
 
 /// Runs a command to the end without its output; whether it succeeded.
 fn run(cmd: &mut Command) -> bool {
-    cmd.stdin(Stdio::null())
+    openmp::keep_from(cmd)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()

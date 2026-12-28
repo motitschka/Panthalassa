@@ -686,7 +686,8 @@ fn flip_rows(data: &mut [u8], row: usize) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::rc::Rc;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -880,14 +881,41 @@ mod tests {
     static CONTEXT_RESET_CALLS: AtomicU32 = AtomicU32::new(0);
     static CONTEXT_DESTROY_CALLS: AtomicU32 = AtomicU32::new(0);
 
+    /// The last name the fake OpenGL gave a texture, framebuffer or renderbuffer.
+    static NAMES: AtomicU32 = AtomicU32::new(0);
+
+    thread_local! {
+        /// The names not deleted yet.
+        static LIVE: RefCell<BTreeSet<GLuint>> = const { RefCell::new(BTreeSet::new()) };
+        /// What is bound, by target.
+        static BOUND: RefCell<BTreeMap<GLenum, GLuint>> = const { RefCell::new(BTreeMap::new()) };
+        static SCISSOR: Cell<bool> = const { Cell::new(false) };
+        /// Each copy's rows in the target and whether it was cut by the scissor test.
+        static BLITS: RefCell<Vec<(GLint, GLint, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
     unsafe extern "C" fn stub_gen(n: GLsizei, out: *mut GLuint) {
         if n > 0 && !out.is_null() {
-            // SAFETY: `Fbo::new` passes a pointer to one live `GLuint`.
-            unsafe { *out = 1 };
+            let name = NAMES.fetch_add(1, Ordering::SeqCst) + 1;
+            LIVE.with_borrow_mut(|live| live.insert(name));
+            // SAFETY: the callers pass a pointer to one live `GLuint`.
+            unsafe { *out = name };
         }
     }
-    unsafe extern "C" fn stub_delete(_: GLsizei, _: *const GLuint) {}
-    unsafe extern "C" fn stub_bind(_: GLenum, _: GLuint) {}
+    unsafe extern "C" fn stub_delete(_: GLsizei, name: *const GLuint) {
+        // SAFETY: the callers pass a pointer to one live `GLuint`.
+        LIVE.with_borrow_mut(|live| live.remove(unsafe { &*name }));
+    }
+    unsafe extern "C" fn stub_bind(target: GLenum, name: GLuint) {
+        BOUND.with_borrow_mut(|bound| {
+            if target == GL_FRAMEBUFFER {
+                bound.insert(GL_READ_FRAMEBUFFER, name);
+                bound.insert(GL_DRAW_FRAMEBUFFER, name);
+            } else {
+                bound.insert(target, name);
+            }
+        });
+    }
     unsafe extern "C" fn stub_tex_image_2d(
         _: GLenum,
         _: GLint,
@@ -914,7 +942,18 @@ mod tests {
     unsafe extern "C" fn stub_framebuffer_renderbuffer(_: GLenum, _: GLenum, _: GLenum, _: GLuint) {}
     unsafe extern "C" fn stub_clear_color(_: f32, _: f32, _: f32, _: f32) {}
     unsafe extern "C" fn stub_clear(_: u32) {}
-    unsafe extern "C" fn stub_get_integer_v(_: GLenum, _: *mut GLint) {}
+    unsafe extern "C" fn stub_get_integer_v(what: GLenum, out: *mut GLint) {
+        let target = match what {
+            GL_READ_FRAMEBUFFER_BINDING => GL_READ_FRAMEBUFFER,
+            GL_DRAW_FRAMEBUFFER_BINDING => GL_DRAW_FRAMEBUFFER,
+            GL_TEXTURE_BINDING_2D => GL_TEXTURE_2D,
+            GL_PIXEL_UNPACK_BUFFER_BINDING => GL_PIXEL_UNPACK_BUFFER,
+            _ => return,
+        };
+        let name = BOUND.with_borrow(|bound| bound.get(&target).copied().unwrap_or(0));
+        // SAFETY: the callers pass a pointer to a live `GLint`.
+        unsafe { *out = name as GLint };
+    }
     unsafe extern "C" fn stub_pixel_store_i(_: GLenum, _: GLint) {}
     unsafe extern "C" fn stub_read_pixels(
         _: GLint,
@@ -933,17 +972,23 @@ mod tests {
         _: GLint,
         _: GLint,
         _: GLint,
+        first: GLint,
         _: GLint,
-        _: GLint,
-        _: GLint,
+        last: GLint,
         _: u32,
         _: GLenum,
     ) {
+        BLITS.with_borrow_mut(|blits| blits.push((first, last, SCISSOR.get())));
     }
     unsafe extern "C" fn stub_is_enabled(_: GLenum) -> u8 {
-        0
+        u8::from(SCISSOR.get())
     }
-    unsafe extern "C" fn stub_enable(_: GLenum) {}
+    unsafe extern "C" fn stub_enable(_: GLenum) {
+        SCISSOR.set(true);
+    }
+    unsafe extern "C" fn stub_disable(_: GLenum) {
+        SCISSOR.set(false);
+    }
 
     unsafe extern "C" fn count_context_reset() {
         CONTEXT_RESET_CALLS.fetch_add(1, Ordering::SeqCst);
@@ -1037,10 +1082,14 @@ mod tests {
                     unsafe extern "C" fn(GLenum) -> u8,
                     unsafe extern "C" fn(),
                 >(stub_is_enabled)),
-                b"glEnable" | b"glDisable" => Some(std::mem::transmute::<
+                b"glEnable" => Some(std::mem::transmute::<
                     unsafe extern "C" fn(GLenum),
                     unsafe extern "C" fn(),
                 >(stub_enable)),
+                b"glDisable" => Some(std::mem::transmute::<
+                    unsafe extern "C" fn(GLenum),
+                    unsafe extern "C" fn(),
+                >(stub_disable)),
                 b"glReadPixels" => Some(std::mem::transmute::<
                     unsafe extern "C" fn(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, *mut c_void),
                     unsafe extern "C" fn(),
@@ -1064,6 +1113,107 @@ mod tests {
             fake_gl_loader
         }
         fn destroy_context(&mut self) {}
+    }
+
+    /// [`FakeGlHost`], but it hands pictures over, each numbered as its texture.
+    struct SharingHost;
+
+    struct FakePicture(GLuint);
+
+    impl SharedPicture for FakePicture {
+        fn number(&self) -> u64 {
+            self.0.into()
+        }
+        fn show_in(&self, _: u32) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    impl GlHost for SharingHost {
+        fn create_context(&mut self, _: GlRequest) -> Result<(), String> {
+            Ok(())
+        }
+        fn make_core_current(&mut self) {}
+        fn make_frontend_current(&mut self) {}
+        fn loader(&self) -> HwGetProcAddressFn {
+            fake_gl_loader
+        }
+        fn share(&mut self, texture: u32) -> Result<Box<dyn SharedPicture>, String> {
+            Ok(Box::new(FakePicture(texture)))
+        }
+        fn destroy_context(&mut self) {}
+    }
+
+    /// Copying a picture for the frontend changes nothing the Core has set, a picture of another size is
+    /// another picture, and none of them is left behind.
+    #[test]
+    fn a_shared_picture_leaves_the_cores_state_alone_and_nothing_behind() {
+        let _serial = crate::libretro::tests::serial();
+        FBO_FAIL_AT.store(0, Ordering::SeqCst);
+        LIVE.with_borrow_mut(BTreeSet::clear);
+        BLITS.with_borrow_mut(Vec::clear);
+        let mut state = callbacks::State::new(c"/sys".into(), c"/save".into());
+        state.gl_host = Some(Box::new(SharingHost));
+        callbacks::install(state);
+        let request = HwRequest {
+            gl: GlRequest {
+                core_profile: true,
+                major: 3,
+                minor: 3,
+            },
+            depth: true,
+            stencil: false,
+            bottom_left_origin: true,
+            context_reset: None,
+            context_destroy: None,
+        };
+        let mut hw = Hw::start(request, 640, 480, || panic!("the FBO builds")).expect("the FBO builds");
+        let before = LIVE.with_borrow(BTreeSet::len);
+
+        // The Core's own bindings, at the end of its frame.
+        let cores = BTreeMap::from([
+            (GL_READ_FRAMEBUFFER, 901),
+            (GL_DRAW_FRAMEBUFFER, 902),
+            (GL_TEXTURE_2D, 903),
+            (GL_PIXEL_UNPACK_BUFFER, 904),
+        ]);
+        let mut draw = |size: (u32, u32), scissor: bool| {
+            let shared = hw.run(|| {
+                BOUND.set(cores.clone());
+                SCISSOR.set(scissor);
+                callbacks::with(|s| s.hw_size = Some(size));
+            });
+            assert!(shared);
+            assert_eq!(BOUND.with_borrow(BTreeMap::clone), cores, "the Core's bindings");
+            assert_eq!(SCISSOR.get(), scissor, "the Core's scissor test");
+            match hw.shared() {
+                Some(Video::Shared {
+                    picture,
+                    width,
+                    height,
+                }) => (picture.number(), (width, height)),
+                _ => panic!("no shared picture"),
+            }
+        };
+        let (first, size) = draw((320, 240), true);
+        assert_eq!(size, (320, 240));
+        assert_eq!(draw((320, 240), false).0, first, "the same picture goes on");
+        let (second, size) = draw((640, 960), true);
+        assert_ne!(second, first, "another size");
+        assert_eq!(size, (640, 480), "at most the framebuffer's");
+        assert_eq!(
+            BLITS.with_borrow(Vec::clone),
+            [(240, 0, false), (240, 0, false), (480, 0, false)],
+            "upside down, and never cut"
+        );
+        assert_eq!(
+            LIVE.with_borrow(BTreeSet::len),
+            before + 2,
+            "one picture's texture and framebuffer"
+        );
+        hw.stop(|| {});
+        callbacks::remove();
+        assert_eq!(LIVE.with_borrow(BTreeSet::len), 0, "nothing is left");
     }
 
     #[test]

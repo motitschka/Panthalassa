@@ -233,8 +233,7 @@ mod tests {
         };
 
         let dir = TempDir::new().unwrap();
-        let top_and_bottom = |gfx: &mut Gfx<'_>| {
-            gfx.show_game_picture(picture.as_ref(), 2, 2);
+        let drawn = |gfx: &mut Gfx<'_>| {
             gfx.clear(crate::ui::theme::Colour::hex(0x000000));
             gfx.draw_game_frame(Rect::new(0.0, 0.0, 640.0, 360.0));
             let at = dir.path().join("shot.bmp");
@@ -251,6 +250,21 @@ mod tests {
                 })
             })
         };
+        let top_and_bottom = |gfx: &mut Gfx<'_>| {
+            gfx.show_game_picture(picture.as_ref(), 2, 2);
+            drawn(gfx)
+        };
+        assert_eq!(top_and_bottom(&mut gfx), [[255, 0, 0], [0, 0, 255]]);
+
+        // A frame from memory that looks the same to the renderer doesn't go into the Core's texture.
+        gfx.upload_game_frame(&crate::libretro::Frame {
+            width: 2,
+            height: 2,
+            pitch: 8,
+            format: crate::libretro::PixelFormat::Rgba32,
+            data: rows(blue, green),
+        });
+        assert_eq!(drawn(&mut gfx), [[0, 0, 255], [0, 255, 0]]);
         assert_eq!(top_and_bottom(&mut gfx), [[255, 0, 0], [0, 0, 255]]);
 
         host.make_core_current();

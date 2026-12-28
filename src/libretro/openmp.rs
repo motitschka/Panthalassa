@@ -27,7 +27,8 @@ pub unsafe fn let_threads_sleep() {
     }
 }
 
-/// Keeps it from a program about to start, such as a Standalone Emulator: it is meant for Cores.
+/// Keeps it from a program about to start, such as a Standalone Emulator or the file manager: it is meant
+/// for Cores.
 pub fn keep_from(program: &mut Command) -> &mut Command {
     if OURS.load(Ordering::Relaxed) {
         program.env_remove(POLICY);
