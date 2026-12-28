@@ -1185,9 +1185,11 @@ mod tests {
         let _serial = crate::libretro::tests::serial();
         set_fbo(7);
         assert_eq!(get_current_framebuffer(), 7);
-        let elsewhere = std::thread::spawn(|| get_current_framebuffer()).join().unwrap();
+        let elsewhere = std::thread::spawn(|| get_current_framebuffer() == 7)
+            .join()
+            .unwrap();
         set_fbo(0);
-        assert_eq!(elsewhere, 7, "the FBO, asked for from a thread of the Core's");
+        assert!(elsewhere, "the FBO, asked for from a thread of the Core's");
         assert_eq!(get_current_framebuffer(), 0);
     }
 
