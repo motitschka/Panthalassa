@@ -11,6 +11,7 @@
   speed: on the owner's computer a Game took a third of one processor core where it took five.
 - **Panthalassa starts about a third faster.** It looks for the computer's fonts and the installed emulators while the
   window opens.
+- **Covers appear about twice as fast** when you open a System or scroll: several are read from the disk at once.
 - **Games that draw with OpenGL need less time per frame,** most of all GameCube and Wii (a third less on the owner's
   computer), then N64 and 3DS. Their picture stays on the graphics card on its way to the screen. This needs Wayland and
   a Mesa driver (AMD, Intel); elsewhere, and for PSP, nothing changes.
