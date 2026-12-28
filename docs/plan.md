@@ -18,7 +18,7 @@ step's Status changes in the commit that finishes it.
 | 8 | **1.3**: M12 Wii U | Claude | Built and reviewed 2026-12-23 on `m12-wiiu`; into `main` only after 1.0 |
 | 9 | M11 PS4 | Waits for decision A below | Blocked |
 
-Steps 3 and 4 overlap: the owner can start checking now, with 0.4.0-beta.1. Everything from
+Steps 3 and 4 overlap: the owner can start checking now, with 0.4.0-beta.2. Everything from
 step 6 on waits for 1.0, so that nothing new goes into `main` while it is being checked.
 
 ## Step 1: finish M9

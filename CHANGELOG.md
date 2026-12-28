@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.2 (2026-12-28)
+
+The Minimal design gets the shark, is easier to read, and is what new players see first.
 
 ### New
 - **The shark is in the Minimal design too,** as he would have looked in a 16-bit game. He stands beside what you
@@ -18,6 +20,11 @@
 - In the Minimal design the bar with all Systems no longer touches the button hints, and the controller test no
   longer speaks of a handheld that isn't there.
 - X is called "How to install it" everywhere on the page of a System whose emulator is missing.
+
+### Known problem
+- Very rarely, Panthalassa stops responding when you quit a Switch Game, and has to be closed by force. It was seen
+  in 3 of 690 test stops on a busy computer. The cause is in suyu, which has
+  fixed it (<https://github.com/suyu-emu/suyu-main/issues/86>); the fix comes with the next suyu release.
 
 ## 0.4.0-beta.1 (2026-12-24)
 

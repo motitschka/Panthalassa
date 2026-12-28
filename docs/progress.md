@@ -26,6 +26,7 @@ way, and what's still open.
 | M12 Wii U inside Panthalassa (1.3) | Built, reviewed; goes into `main` after 1.0 | `m12-wiiu` | No |
 | M14 Switch Game updates (1.2) | Built, reviewed; goes into `main` after 1.0 | `m14-switch-updates` | No |
 | The new name and look ([rebrand.md](rebrand.md)) | Done; released as 0.4.0-beta.1 (2026-12-24) | `rebrand-panthalassa` | Yes |
+| The 16-bit shark in the Minimal design, and Minimal for new installations | Done; released as 0.4.0-beta.2 (2026-12-28) | `minimal-shark` | Yes |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
 2026-10-26), plus the M7 spec, the license and the README: v1 is complete. M8 (ADR 0016), built on

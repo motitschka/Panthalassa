@@ -42,19 +42,19 @@
   <screenshots>
     <screenshot type="default">
       <caption>Home, with one Shelf at a time</caption>
-      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.1/docs/pictures/home.webp</image>
+      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.2/docs/pictures/home.webp</image>
     </screenshot>
     <screenshot>
       <caption>The Systems, each on its own islet</caption>
-      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.1/docs/pictures/systems.webp</image>
+      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.2/docs/pictures/systems.webp</image>
     </screenshot>
     <screenshot>
       <caption>A Game's page</caption>
-      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.1/docs/pictures/details.webp</image>
+      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.2/docs/pictures/details.webp</image>
     </screenshot>
     <screenshot>
       <caption>The Games of a System as a grid</caption>
-      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.1/docs/pictures/grid.webp</image>
+      <image>https://raw.githubusercontent.com/motitschka/Panthalassa/v0.4.0-beta.2/docs/pictures/grid.webp</image>
     </screenshot>
   </screenshots>
 
@@ -70,6 +70,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release type="development" version="0.4.0-beta.2" date="2026-12-28">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.4.0-beta.2</url>
+      <description>
+        <p>The Minimal design gets the shark, is easier to read, and is what new players see first.</p>
+      </description>
+    </release>
     <release type="development" version="0.4.0-beta.1" date="2026-12-24">
       <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.4.0-beta.1</url>
       <description>
