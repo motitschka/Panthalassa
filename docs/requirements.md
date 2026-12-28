@@ -172,6 +172,10 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
   beside what is chosen as a 16-bit sprite: it runs, hops, leaps and flies as the player goes on, bumps into the
   end of a row, and sleeps while a Game is paused. What has focus has a dark line. Every page has the same content and controls in both designs, and the choice is kept.
   A new installation has Minimal, from First-run Setup on; a library from before that was so keeps Full.
+- **FR-UI-14** Back on Home (Esc on a keyboard) leads to the start screen: the shark on its island under the
+  app's name and who made it, as in the opening. It stays until any key, button or click, which goes back to
+  Home as it was and does nothing else. Reduced motion has it as a still picture. The Minimal design has no
+  start screen, and Back does nothing on its Home.
 
 ### Settings
 

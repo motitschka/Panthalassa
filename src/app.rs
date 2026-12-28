@@ -35,7 +35,7 @@ use crate::ui::gfx::{Gfx, Layer, WindowMode};
 use crate::ui::grid;
 use crate::ui::hit;
 use crate::ui::input::{Action, ButtonStyle, Input, InputKind, Pointer, TextInput, button_action};
-use crate::ui::nav::{Covers, Flow, Hits, Nav};
+use crate::ui::nav::{Covers, Flow, Hint, Hits, Nav};
 use crate::ui::text::Fonts;
 use crate::ui::theme::Colour;
 
@@ -557,6 +557,11 @@ fn shot_inputs(
             esc |= i == Input::Action(Action::Back);
             continue;
         }
+        // As in `feed`: a press on the start screen only goes on from there.
+        if ctx.behind.is_start_screen() {
+            ctx.behind.skip_opening();
+            continue;
+        }
         match i {
             Input::Action(_) => view.kind = InputKind::Controller,
             Input::Text(_) => view.kind = InputKind::Keyboard,
@@ -777,6 +782,12 @@ fn draw_under(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &
         _ => nav.base().draw(gfx, ctx),
     }
     ctx.behind.draw_credit(gfx);
+    if ctx.behind.is_start_screen() {
+        // Any press goes on, so a click needs no place of its own.
+        const ON: [Hint; 1] = [Hint::new(&[Action::Confirm], "Home")];
+        let look = ctx.behind.look();
+        bay::hintbar(gfx, &ON, view.kind, ctx.button_style, None, look);
+    }
     if ctx.behind.is_opening() {
         return Hits::default();
     }
@@ -1649,6 +1660,39 @@ mod tests {
             );
             assert_eq!(ctx.behind.is_opening(), !ends);
             assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+        }
+    }
+
+    /// Esc on Home leads to the start screen, and the next press only back to Home: holding the key down
+    /// doesn't, and Esc there doesn't start it over.
+    #[test]
+    fn esc_goes_from_home_to_the_start_screen_and_the_next_press_goes_back() {
+        use crate::ui::lcd::{Icon, Lcd};
+
+        let mut ctx = Ctx::empty();
+        ctx.animate = true;
+        let mut nav = Nav::single(Box::new(screens::home::Home::new(ctx.behind.clone())));
+        let mut controls = Controls::new(InputKind::Keyboard);
+        let mut press = |ctx: &mut Ctx, repeat| {
+            let key = ControlEvent::KeyDown {
+                key: Keycode::Escape,
+                repeat,
+                ctrl: false,
+                shift: false,
+            };
+            let feeds = [Feed::Control(0, key)];
+            let hits = Hits::default();
+            let flow = feed(&mut controls, feeds, &mut nav, &hits, ctx, String::new, |_, _| {});
+            assert_eq!((flow, nav.depth()), (Flow::Continue, 1));
+            let folder = screens::behind::Shown::Lcd(Lcd::icon(Icon::Folder, "", ""));
+            ctx.behind.desk(ctx, &folder, (0.0, 0.0));
+            ctx.behind.is_start_screen()
+        };
+        assert!(!press(&mut ctx, true), "a key held since before");
+        for _ in 0..2 {
+            assert!(press(&mut ctx, false));
+            assert!(press(&mut ctx, true), "still held");
+            assert!(!press(&mut ctx, false));
         }
     }
 

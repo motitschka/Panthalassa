@@ -100,6 +100,8 @@ enum Plan {
     Play(f32),
     /// It stands still once the name and the credit are there, for a screenshot.
     Hold,
+    /// It is the start screen, which waits for the player.
+    StartScreen,
 }
 
 /// How much there still is of words that have been going away for `leaves` seconds.
@@ -166,6 +168,10 @@ impl Behind {
         match state.opening {
             Plan::Play(seconds) => {
                 scene.open_at(seconds);
+                state.opening = Plan::None;
+            }
+            Plan::StartScreen => {
+                scene.open_start_screen();
                 state.opening = Plan::None;
             }
             Plan::Hold if is_new => scene.open_at(HELD_AT),
@@ -295,7 +301,17 @@ impl Behind {
         self.0.borrow_mut().opening = Plan::Hold;
     }
 
-    /// Whether the opening shows, in place of the screen and its bars.
+    /// Goes back to the start screen: the app's name and who made it, until the player goes on.
+    pub fn open_start_screen(&self) {
+        self.0.borrow_mut().opening = Plan::StartScreen;
+    }
+
+    /// Whether the start screen shows.
+    pub fn is_start_screen(&self) -> bool {
+        self.with(|scene| scene.is_start_screen()).unwrap_or_default()
+    }
+
+    /// Whether the opening or the start screen shows, in place of the screen and its bars.
     pub fn is_opening(&self) -> bool {
         let scene = &self.0.borrow().scene;
         scene.as_ref().is_some_and(Scene::is_opening)
@@ -416,7 +432,12 @@ impl Behind {
     /// An opening goes on there.
     pub fn forget(&self) {
         let mut state = self.0.borrow_mut();
-        if let Some(seconds) = state.scene.take().and_then(|scene| scene.opened()) {
+        let Some(scene) = state.scene.take() else {
+            return;
+        };
+        if scene.is_start_screen() {
+            state.opening = Plan::StartScreen;
+        } else if let Some(seconds) = scene.opened() {
             state.opening = Plan::Play(seconds);
         }
     }

@@ -197,6 +197,8 @@ pub struct Home {
     hits: Vec<(Rect, Target)>,
     /// The library has no Games, hidden ones included: Home says where to put them (FR-HOME-5).
     is_empty: bool,
+    /// Whether Back leads to the start screen, which only the full design has (FR-UI-14).
+    has_start_screen: bool,
     /// The chosen button of the empty library, and what looking again came to.
     button: usize,
     looked: Option<&'static str>,
@@ -232,6 +234,7 @@ impl Home {
             jolt: Jolt::REST,
             hits: Vec::new(),
             is_empty: false,
+            has_start_screen: false,
             button: LOOK_AGAIN,
             looked: None,
         }
@@ -239,6 +242,7 @@ impl Home {
 
     /// Follows `ctx`: the Shelves switched on, then their Games.
     fn sync(&mut self, ctx: &Ctx) {
+        self.has_start_screen = !ctx.plain;
         self.sync_shelves(ctx);
         self.reload_if_changed(ctx);
     }
@@ -615,6 +619,12 @@ impl Screen for Home {
 
     fn handle(&mut self, input: Input, ctx: &mut Ctx) -> Transition {
         self.sync(ctx);
+        if let Input::Action(Action::Back) | Input::Pointer(Pointer::Back) = input {
+            if self.has_start_screen {
+                self.behind.open_start_screen();
+            }
+            return Transition::None;
+        }
         if self.is_empty {
             return self.handle_empty(input, ctx);
         }
@@ -693,10 +703,9 @@ impl Screen for Home {
 
     fn hints(&self) -> Vec<Hint> {
         const SEE_ALL: Hint = Hint::new(&[Action::Sort], "See all");
-        if self.is_empty {
-            return vec![Hint::new(&[Action::Confirm], "Choose")];
-        }
-        match self.item() {
+        const START_SCREEN: Hint = Hint::new(&[Action::Back], "Start screen");
+        let mut hints = match self.item() {
+            _ if self.is_empty => vec![Hint::new(&[Action::Confirm], "Choose")],
             Item::Game(_) => vec![
                 Hint::new(&[Action::Confirm], "Details"),
                 Hint::new(&[Action::Options], "Options"),
@@ -704,7 +713,11 @@ impl Screen for Home {
             ],
             Item::SeeAll => vec![Hint::new(&[Action::Confirm], "See all")],
             Item::Hint => Vec::new(),
+        };
+        if self.has_start_screen {
+            hints.push(START_SCREEN);
         }
+        hints
     }
 }
 
@@ -753,6 +766,28 @@ mod tests {
         assert_eq!(hints[1..], [Hint::new(&[Action::Options], "Options"), see_all]);
         home.focus.cols[0] = 2;
         assert_eq!(home.hints(), [Hint::new(&[Action::Confirm], "See all")]);
+    }
+
+    /// Back on Home leads to the start screen, from the empty library too. The Minimal design has none.
+    #[test]
+    fn back_leads_to_the_start_screen_in_the_full_design_only() {
+        let back = Hint::new(&[Action::Back], "Start screen");
+        for input in [Input::Action(Action::Back), Input::Pointer(Pointer::Back)] {
+            for plain in [false, true] {
+                let mut ctx = Ctx::empty();
+                ctx.plain = plain;
+                let mut home = Home::new(ctx.behind.clone());
+                home.sync(&ctx);
+                assert!(home.is_empty);
+                home.step_scene(&ctx);
+                assert!(matches!(home.handle(input, &mut ctx), Transition::None));
+                home.step_scene(&ctx);
+                assert_eq!(ctx.behind.is_start_screen(), !plain);
+                assert_eq!(home.hints().contains(&back), !plain);
+                ctx.behind.skip_opening();
+                assert!(!ctx.behind.is_opening());
+            }
+        }
     }
 
     #[test]
@@ -1499,7 +1534,13 @@ mod tests {
         let mut ctx = Ctx::empty();
         ctx.games_root = dir.path().to_owned();
         let mut home = opened(&mut ctx);
-        assert_eq!(home.hints(), [Hint::new(&[Action::Confirm], "Choose")]);
+        assert_eq!(
+            home.hints(),
+            [
+                Hint::new(&[Action::Confirm], "Choose"),
+                Hint::new(&[Action::Back], "Start screen"),
+            ]
+        );
 
         home.handle(Input::Action(Action::Confirm), &mut ctx);
         assert_eq!(home.looked, Some("Still no Games there."));

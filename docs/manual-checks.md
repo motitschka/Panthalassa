@@ -179,6 +179,8 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] The same on a computer with a weak graphics chip, if you can get at one: note what stutters.
 - [ ] The opening: the names under Panthalassa can be read in time; a key, a pad button and a click each skip it,
       and open or start nothing.
+- [ ] Esc on Home, and the back button on a pad: the start screen comes and stays; a key, a pad button and a click
+      each go back to Home where you were, and open or start nothing. (FR-UI-14)
 - [ ] Settings → Display → Day and evening: Always day and Always evening change the look at once; with
       "Follow the clock", evening starts at 19:00 while the app is open.
 - [ ] Settings → Display → Motion set to Reduced: no opening after a restart, nothing glides or jumps, and a

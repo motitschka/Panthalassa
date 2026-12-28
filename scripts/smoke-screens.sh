@@ -68,6 +68,8 @@ shot m1-home-empty "$root/empty.toml" ""
 shot m1-home "$root/cfg.toml" ""
 shot m1-see-all "$root/cfg.toml" "left,confirm"
 shot r4-home-see-all "$root/cfg.toml" "left"
+shot ui14-start-screen "$root/cfg.toml" "back"
+shot ui14-start-screen-and-back "$root/cfg.toml" "right,back,wait:2,back"
 shot r4-home-16x10 "$root/cfg.toml" "down,right" --size 1920x1200
 "$repo/scripts/sample-library.py" "$root/sample" "$bin" > /dev/null
 full "$root/sample/data/library.db"

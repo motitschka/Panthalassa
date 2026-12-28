@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Esc leads back to the start screen.** On Home, Esc (or the back button) shows the shark under Panthalassa's name
+  again, until you press anything. The Minimal design has no start screen.
+
 ## 0.4.0-beta.2 (2026-12-28)
 
 The Minimal design gets the shark, is easier to read, and is what new players see first.

@@ -752,6 +752,20 @@ impl Scene {
         self.shark.take_stance(Stance::Show, false);
     }
 
+    /// Goes back to the start screen, which stays until [`skip_opening`](Self::skip_opening): the
+    /// camera turns to the shark, which puts the handheld away. Reduced motion has it as a still picture.
+    pub fn open_start_screen(&mut self) {
+        self.opening = Some(Opening::start_screen());
+        self.aim();
+        self.shark.set_empty_handed(true);
+        self.shark.take_stance(Stance::Show, false);
+    }
+
+    /// Whether the start screen shows.
+    pub fn is_start_screen(&self) -> bool {
+        self.opening.is_some_and(|o| o.is_start_screen())
+    }
+
     /// Plays the opening from `seconds` into it.
     pub fn open_at(&mut self, seconds: f32) {
         const STEP: f32 = 1.0 / 60.0;
@@ -2367,6 +2381,40 @@ mod tests {
         s.set_still(true);
         s.open();
         assert!(!s.is_opening());
+    }
+
+    /// The start screen comes from wherever Home is, even in the middle of a jump, waits, and a press
+    /// brings back the very picture that was there.
+    #[test]
+    fn the_start_screen_waits_and_goes_back_to_where_home_was() {
+        for (still, jumped_for) in [(false, 3.0), (false, 0.2), (true, 0.2)] {
+            let short = || {
+                let shelves = vec![vec![1, 2, 3, 4]; 4];
+                let mut s = Scene::new(shelves.clone(), false, still);
+                s.show(&shelves, 1, &[0; 4]);
+                s
+            };
+            let (mut opened, mut plain) = (short(), short());
+            run(&mut opened, jumped_for);
+            opened.open_start_screen();
+            for _ in 0..(20.0 / DT) as usize {
+                assert!(opened.step(DT).veiled && opened.is_start_screen());
+                assert!(opened.shark.arm <= shark::REACH, "{}", opened.shark.arm);
+            }
+            assert_eq!(opened.shark.at().at, world::island(1).at);
+            assert_eq!(opened.lens.map(|s| s.to), opening::LENS);
+            opened.skip_opening();
+            assert!(!opened.is_start_screen() && !opened.step(DT).veiled);
+            let (a, b) = (run(&mut opened, 4.0), run(&mut plain, 4.0));
+            assert!(opened.opening.is_none());
+            assert_eq!((opened.shelf(), opened.shark.at().at), (1, plain.shark.at().at));
+            assert_eq!(a.cards.len(), b.cards.len());
+            for (a, b) in a.cards.iter().zip(&b.cards) {
+                assert_eq!(a.cover, b.cover);
+                let (a, b) = (at(&a.at, [0.0; 3]), at(&b.at, [0.0; 3]));
+                assert!(len(sub(a, b)) < 0.05, "{a:?} {b:?}");
+            }
+        }
     }
 
     /// Games found while the opening plays, and the Shelves they bring, don't end it or start it over.

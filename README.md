@@ -494,7 +494,8 @@ back; Settings → Controls → Menu button style switches to Xbox or PlayStatio
 | Paste, in a text field | | Ctrl+V | |
 | Fullscreen | | F11 | |
 
-While the opening plays, any button, key or click skips it. While a Game starts, Back stops it and any other
+Back leads up from every page to Home, and from Home to the start screen with Panthalassa's name (in the full
+design); any button, key or click goes on from there. While the opening plays, any of them skips it. While a Game starts, Back stops it and any other
 button makes it faster.
 
 In an embedded game, buttons map by position to the original console's controller. On PS1, PS2 and PSP, a
